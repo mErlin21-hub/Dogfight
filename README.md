@@ -12,4 +12,6 @@ Clean-room remake of the Dogfight-style local multiplayer biplane combat brief.
 
 - `dogfight-remake-brief.md` for the original brief.
 - `dogfight-phase0-findings.md` for Phase 0 reverse-engineering notes.
+- `dogfight-sprint-plan.md` for revised sprint tickets and emulator measurement protocol.
+- `emulator-observation-log.md` for capturing vAmiga runtime measurements.
 - `PhysicsPrototype/README.md` for the physics prototype run instructions.

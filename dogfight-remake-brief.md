@@ -168,21 +168,26 @@ not a blocker for the project.
 
 ## Suggested build order (milestones)
 
-1. **Core flight physics prototype** — one plane, gravity/thrust/rotate/stall,
-   on a blank SpriteKit scene, keyboard-controlled, on Mac (fastest iteration
-   loop). Get this feeling right before anything else — it's the whole game.
-2. **Add shooting + collision + respawn** — single player vs. static targets
-   or a simple AI, to validate the combat loop
-3. **Local 2-player** — two planes, two controllers (or split keyboard),
-   free-for-all scoring, round timer/kill-limit win conditions
-4. **GameController integration for up to 4 players**, controller
-   assignment UI, pre-match lobby screen
-5. **Port shell to iPad, tvOS, iPhone** — platform-specific menu chrome,
-   touch controls for iOS/iPadOS fallback
-6. **Visual/audio polish pass** — replace prototype graphics with final art,
-   add particles, sound, music, game-over/victory screens
-7. **App Store prep** — icons for all platforms, screenshots, age rating,
-   privacy manifest, TestFlight build
+1. **Reference-lock prototype at 50fps cadence** — one plane on Mac,
+  fixed-step update that emulates PAL-era timing, runway acceleration,
+  takeoff threshold behavior, stall on low-speed climb, and nose-down
+  recovery. This is now explicitly validated against the original readme
+  behavior and live emulator observations.
+2. **Pre-match flow parity (keyboard first)** — implement player slots
+  equivalent to F1-F4 assignment, include an explicit inactive slot state
+  ("Out to Lunch" equivalent), and start-match action parity (F5-like).
+3. **Combat loop parity** — add bullets, one-hit kills, per-player life pool
+  (default 10), respawn delay, and last-player-alive round win condition.
+  Keep kill-limit/time-limit as optional modern modes after parity is stable.
+4. **2-player tune pass before scale-up** — validate readability and control
+  feel with two simultaneous aircraft first, then tune runway length,
+  acceleration curve, stall threshold, and recovery timing.
+5. **Scale to 4-player local** — GameController assignment UI, then full
+  4-plane free-for-all with the same physics constants and spawn safety rules.
+6. **Platform shells** — iPadOS/tvOS/macOS first for true same-screen local
+  multiplayer; iPhone remains a reduced 1-2 player variant with touch fallback.
+7. **Visual/audio polish and packaging** — finalize original assets and UX,
+  then App Store/TestFlight prep.
 
 ## What NOT to do
 

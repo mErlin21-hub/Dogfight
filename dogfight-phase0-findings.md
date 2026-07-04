@@ -24,6 +24,9 @@
   - stall recovery requires pointing straight down and regaining speed
 - Match rule in the original: each player starts with 10 lives, last player alive wins.
 - Controls were selected with F1-F4, with F5 to start.
+- Choosing "Out to Lunch" for a player slot allows fewer than 4 human players.
+- Runtime utility keys: `P` pauses and `Q` quits.
+- Compatibility note from the original doc: on AGA Amigas, select "enhanced" at boot.
 
 ## What did not pan out yet
 
@@ -57,8 +60,32 @@
 - The binary hides the game assets in compressed form, and the first-stage unpacked payload still appears to be a resource blob rather than runnable code.
 - The next useful reverse-engineering step would be either matching the unpacker to a known Amiga depacker family or mining the decoded blob for subresources if we need more authenticity.
 
+## Live FS-UAE observations
+
+- FS-UAE 3.2.35 works as the repeatable emulator path. Use `dogfight-fsuae-observation.fs-uae` to launch the ADF with an A500/PAL profile.
+- vAmiga was less useful for scripted observation because the app did not mount the ADF through `open` in this session and macOS denied Accessibility automation for menu scripting.
+- FS-UAE confirmed the disk mounted in DF0 and booted to the title screen.
+- Title screen visual structure: single full-screen scene, starry blue gradient sky, green mountain band, bright green ground, and small hangars/runway shelters along the bottom.
+- Setup screen behavior observed live: F1-F4 control assignment rows, F5 starts, Esc quits. Slot rows show a plane icon plus assigned input source; observed choices include joysticks, cursor keys, and keyboard controls.
+- Match screen observed live: static whole-arena view, four runway spawn positions, bottom life counters, and large drifting clouds. No split-screen and no camera follow.
+- HUD observed live: each player starts with 10 lives, shown as large white numbers along the bottom. Counters decrement independently after player deaths/crashes/hits.
+- Red player was observed airborne while other slots remained on or near their runways, supporting the readme's runway-acceleration/takeoff flow.
+- The visual target for the clone should keep tiny but high-contrast plane silhouettes, color-coded slots, a sparse bottom HUD, and whole-field readability over decorative detail.
+
 ## Next action
 
-1. Build a one-plane SpriteKit flight prototype with gravity, thrust, rotation, and stall recovery.
-2. Use the readme facts as the first tuning baseline.
-3. If more authenticity is still needed, identify the depacker family from the 2-bit control / 9-10-11-11 length signature, then mine the decoded blob for sprite, map, or audio subresources.
+1. Lock simulation to a deterministic 50 fps step and tune runway acceleration, takeoff threshold, stall onset, and nose-down recovery against live FS-UAE behavior.
+2. Implement pre-match slot assignment parity (F1-F4 style), including an explicit inactive slot state ("Out to Lunch" equivalent), plus a start-match action.
+3. Implement parity round rules first: 10 lives per player and last-player-alive victory, then layer optional modern modes (kill limit/time limit).
+4. Scale from 2-player tuning to full 4-player local with controller assignment UI, preserving the same flight constants.
+5. If additional authenticity data is still needed after gameplay parity checks, continue depacker-family identification and decoded blob resource mining.
+
+## Live emulator validation checklist
+
+1. Confirm setup flow: F1-F4 assign each slot, "Out to Lunch" leaves slot inactive, F5 starts match.
+2. Confirm launch model: fire input starts runway acceleration, no immediate lift before speed builds.
+3. Confirm takeoff threshold: near runway end, rotate left/right should allow liftoff.
+4. Confirm stall behavior: climb too aggressively at low speed should cut engine.
+5. Confirm stall recovery: nose straight down regains speed and restarts engine.
+6. Confirm round rule: each player starts at 10 lives, last surviving player wins.
+7. Confirm utility keys: `P` pause and `Q` quit work during gameplay.

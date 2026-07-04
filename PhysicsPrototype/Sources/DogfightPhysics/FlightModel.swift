@@ -36,6 +36,10 @@ public struct Vector2: Equatable, Sendable {
     public static func / (lhs: Vector2, rhs: Double) -> Vector2 {
         Vector2(x: lhs.x / rhs, y: lhs.y / rhs)
     }
+
+    public func dot(_ other: Vector2) -> Double {
+        x * other.x + y * other.y
+    }
 }
 
 public struct FlightInput: Equatable, Sendable {
@@ -54,11 +58,18 @@ public struct FlightConfig: Sendable {
     public var gravity: Double = 900
     public var thrustAcceleration: Double = 760
     public var turnRate: Double = 2.6
-    public var dragCoefficient: Double = 0.08
-    public var liftCoefficient: Double = 0.9
+    public var turnResponsiveness: Double = 5.5
+    public var angularDamping: Double = 1.8
+    public var dragCoefficient: Double = 0.0018
+    public var inducedDragCoefficient: Double = 0.0009
+    public var liftCoefficient: Double = 0.0028
     public var stallSpeed: Double = 150
     public var stallRecoverySpeed: Double = 210
     public var stallRecoveryPitch: Double = -0.55
+    public var stallAngleOfAttack: Double = 0.65
+    public var stallRecoveryAngleOfAttack: Double = 0.35
+    public var groundAltitude: Double = 90
+    public var ceilingAltitude: Double = 990
     public var maxSpeed: Double = 820
     public var wrapBounds: Vector2 = Vector2(x: 1920, y: 1080)
 
@@ -113,11 +124,15 @@ public struct FlightModel: Sendable {
         let dt = max(0, deltaTime)
 
         let turnInput = max(-1, min(1, input.turn))
-        let turnDrag = next.isStalled ? 0.6 : 1.0
-        next.angularVelocity = turnInput * config.turnRate * turnDrag
+        let turnDrag = next.isStalled ? 0.5 : 1.0
+        let targetAngularVelocity = turnInput * config.turnRate * turnDrag
+        let turnBlend = min(1, config.turnResponsiveness * dt)
+        next.angularVelocity += (targetAngularVelocity - next.angularVelocity) * turnBlend
+        next.angularVelocity -= next.angularVelocity * config.angularDamping * dt
         next.angle += next.angularVelocity * dt
 
         let forward = next.facing
+        let right = Vector2(x: -forward.y, y: forward.x)
         var acceleration = Vector2(x: 0, y: -config.gravity)
 
         if input.thrusting {
@@ -125,32 +140,47 @@ public struct FlightModel: Sendable {
         }
 
         let speed = next.speed
-        let dragScale = 1.0 + (speed / config.maxSpeed)
-        acceleration = acceleration - next.velocity * (config.dragCoefficient * dragScale)
+        let velocityDirection = speed > 0.001 ? next.velocity / speed : forward
+        let flightPathAngle = atan2(velocityDirection.y, velocityDirection.x)
+        let angleOfAttack = wrappedAngle(next.angle - flightPathAngle)
+        let speedScale = speed / config.maxSpeed
 
-        let climbing = forward.y > 0.2 && next.velocity.y > 0
+        let forwardSpeed = next.velocity.dot(forward)
+        let verticalSpeed = next.velocity.y
+        let liftCurve = sin(angleOfAttack) * cos(angleOfAttack)
+        let liftFactor = max(0, min(1.6, abs(liftCurve) * 2.5))
+        let dragMagnitude = speed * speed * (config.dragCoefficient + config.inducedDragCoefficient * liftFactor)
+        let dragDirection = speed > 0.001 ? velocityDirection * -1 : .zero
+        acceleration = acceleration + (dragDirection * dragMagnitude)
+
+        let liftSign = angleOfAttack >= 0 ? 1.0 : -1.0
+        let liftDirection = right * liftSign
+        let liftMagnitude = speed * speed * config.liftCoefficient * liftFactor
+        acceleration = acceleration + (liftDirection * liftMagnitude)
+
+        if verticalSpeed < 0 {
+            acceleration = acceleration + Vector2(x: 0, y: speedScale * 40)
+        }
 
         var stallTriggered = false
         var stallRecovered = false
 
-        if !next.isStalled && speed < config.stallSpeed && climbing {
+        let climbing = forward.y > 0.1 && forwardSpeed > 0
+        if !next.isStalled && speed < config.stallSpeed && climbing && abs(angleOfAttack) > config.stallAngleOfAttack * 0.85 {
             next.isStalled = true
             stallTriggered = true
         }
 
         if next.isStalled {
-            acceleration = acceleration + Vector2(x: 0, y: -config.gravity * 0.35)
-            acceleration = acceleration - forward * (config.gravity * 0.5)
+            acceleration = acceleration - forward * (config.gravity * 0.2)
+            acceleration = acceleration - velocityDirection * (speed * 0.02)
 
             let downwardPointing = forward.y < config.stallRecoveryPitch
-            if speed >= config.stallRecoverySpeed && downwardPointing {
+            let lowAngleOfAttack = abs(angleOfAttack) < config.stallRecoveryAngleOfAttack
+            if speed >= config.stallRecoverySpeed && downwardPointing && lowAngleOfAttack {
                 next.isStalled = false
                 stallRecovered = true
             }
-        } else {
-            let liftDirection = Vector2(x: -forward.y, y: forward.x)
-            let liftStrength = min(speed / config.stallSpeed, 1.8)
-            acceleration = acceleration + (liftDirection * (config.liftCoefficient * liftStrength * 240))
         }
 
         next.velocity = next.velocity + acceleration * dt
@@ -160,12 +190,23 @@ public struct FlightModel: Sendable {
         }
 
         next.position = next.position + next.velocity * dt
-        next.position = wrap(position: next.position)
+        next.position = constrain(position: next.position, velocity: &next.velocity)
 
         return FlightStepResult(state: next, stallTriggered: stallTriggered, stallRecovered: stallRecovered)
     }
 
-    private func wrap(position: Vector2) -> Vector2 {
+    private func wrappedAngle(_ angle: Double) -> Double {
+        var wrapped = angle
+        while wrapped > .pi {
+            wrapped -= .pi * 2
+        }
+        while wrapped < -.pi {
+            wrapped += .pi * 2
+        }
+        return wrapped
+    }
+
+    private func constrain(position: Vector2, velocity: inout Vector2) -> Vector2 {
         var wrapped = position
         if wrapped.x < 0 {
             wrapped.x += config.wrapBounds.x
@@ -173,10 +214,16 @@ public struct FlightModel: Sendable {
             wrapped.x -= config.wrapBounds.x
         }
 
-        if wrapped.y < 0 {
-            wrapped.y += config.wrapBounds.y
-        } else if wrapped.y > config.wrapBounds.y {
-            wrapped.y -= config.wrapBounds.y
+        if wrapped.y < config.groundAltitude {
+            wrapped.y = config.groundAltitude
+            if velocity.y < 0 {
+                velocity.y = 0
+            }
+        } else if wrapped.y > config.ceilingAltitude {
+            wrapped.y = config.ceilingAltitude
+            if velocity.y > 0 {
+                velocity.y = 0
+            }
         }
 
         return wrapped

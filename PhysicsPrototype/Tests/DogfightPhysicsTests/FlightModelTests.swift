@@ -4,14 +4,14 @@ import XCTest
 final class FlightModelTests: XCTestCase {
     func testGravityPullsPlaneDown() {
         let model = FlightModel()
-        let start = FlightState(velocity: Vector2(x: 0, y: 0), angle: 0)
+        let start = FlightState(position: Vector2(x: 320, y: 500), velocity: Vector2(x: 0, y: 0), angle: 0)
         let result = model.step(state: start, input: FlightInput(), deltaTime: 1.0 / 60.0)
         XCTAssertLessThan(result.state.velocity.y, start.velocity.y)
     }
 
     func testThrustAcceleratesAlongFacingDirection() {
         let model = FlightModel()
-        let start = FlightState(velocity: .zero, angle: 0)
+        let start = FlightState(position: Vector2(x: 320, y: 500), velocity: .zero, angle: 0)
         let result = model.step(state: start, input: FlightInput(thrusting: true), deltaTime: 1.0 / 60.0)
         XCTAssertGreaterThan(result.state.velocity.x, start.velocity.x)
         XCTAssertEqual(result.state.velocity.y < 0, true)
@@ -32,6 +32,7 @@ final class FlightModelTests: XCTestCase {
         var model = FlightModel()
         model.config.stallRecoverySpeed = 120
         let start = FlightState(
+            position: Vector2(x: 320, y: 700),
             velocity: Vector2(x: 60, y: -150),
             angle: -1.4,
             isStalled: true

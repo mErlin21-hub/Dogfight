@@ -1,0 +1,10 @@
+amiga_model = A500
+floppy_drive_0 = /Users/rvandlik/Documents/App/Dogfight/Dogfight_Simulator_v1.2B_1994_Rhodes_Dan_FW.adf
+fullscreen = 0
+window_width = 960
+window_height = 720
+automatic_input_grab = 0
+keyboard_input_grab = 0
+joystick_port_1 = keyboard
+screenshots_output_dir = /tmp
+screenshots_output_prefix = dogfight-fsuae
