@@ -1,0 +1,35 @@
+#!/bin/sh
+set -eu
+
+staged_files=$(git diff --cached --name-only --diff-filter=ACMRT)
+
+if [ -z "$staged_files" ]; then
+  exit 0
+fi
+
+has_docs=0
+has_version=0
+
+for file in $staged_files; do
+  case "$file" in
+    *.md|README*|*README*)
+      has_docs=1
+      ;;
+  esac
+
+  if [ "$file" = "VERSION" ]; then
+    has_version=1
+  fi
+done
+
+if [ "$has_docs" -ne 1 ]; then
+  echo "Commit blocked: stage at least one documentation file (.md/README/docs) for every commit." >&2
+  exit 1
+fi
+
+if [ "$has_version" -ne 1 ]; then
+  echo "Commit blocked: stage an updated VERSION file for every commit." >&2
+  exit 1
+fi
+
+exit 0

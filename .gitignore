@@ -1,0 +1,11 @@
+.venv/
+.build/
+.swiftpm/
+PhysicsPrototype/.build/
+PhysicsPrototype/.swiftpm/
+decoded-payload.bin
+Dogfight_Simulator_v1.2B_1994_Rhodes_Dan_FW.adf
+extracted/
+*.xcworkspace
+*.xcodeproj
+*.DS_Store

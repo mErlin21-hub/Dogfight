@@ -1,0 +1,15 @@
+# Dogfight Arena
+
+Clean-room remake of the Dogfight-style local multiplayer biplane combat brief.
+
+## Current state
+
+- Reference ADF unpacked and mined for tuning clues.
+- First flight physics prototype lives in `PhysicsPrototype/`.
+- Repository commit policy now requires documentation updates and a `VERSION` bump on every commit.
+
+## Key entry points
+
+- `dogfight-remake-brief.md` for the original brief.
+- `dogfight-phase0-findings.md` for Phase 0 reverse-engineering notes.
+- `PhysicsPrototype/README.md` for the physics prototype run instructions.
