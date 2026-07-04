@@ -29,12 +29,15 @@ This file tracks the behavior we are trying to match from the original Amiga gam
 
 - Fixed simulation step is 50 fps in the Mac shell.
 - `FlightModelOriginal` captures the recovered fixed-point original model as a separate reference implementation.
-- `CombatPlanePhase` now models `runway`, `flying`, `dead`, and `eliminated`.
+- `CombatPlanePhase` now models `runway`, `flying`, `recovery`, `dead`, and `eliminated`.
 - Shell-spawned planes now carry `FlightOriginalState` and step through `FlightModelOriginal` instead of the invented continuous model.
 - Runway fire accelerates by `+0x0005` speed per 50 Hz tick instead of shooting.
-- A runway plane transitions to flight only after speed reaches `0x0180` and rotation input is held.
+- A runway plane switches into the active flight handler as soon as rotation input is held; if speed is still below `0x0180`, the original code enters recovery/stall rather than staying on the runway.
+- Render angle now comes from the recovered heading vector table. The earlier linear byte-to-angle mapping was wrong for most headings, including `0x60`, which moves right in the original but rendered left in Swift.
+- In-flight original planes now spawn projectiles from the recovered `0x00c4fc94` shot path: cooldown `0x20`, speed scalar `0x0400`, and nose offset scalar `0x00c0`.
+- Original exploding planes continue through the recovered explosion counter before returning to runway and consuming a life.
 - Match default is lives-elimination.
-- Mac shell starts on a setup screen and uses F1-F4, F5, P, Q, and Esc parity controls.
+- Mac shell starts on a setup screen and uses F1-F4 assignment cycling, F5, P, Q, and Esc parity controls.
 - HUD uses large bottom life counters rather than score chips.
 - Shell renderer uses whole-arena framing, runway bays, sky, terrain, clouds, and tiny color-coded planes.
 
@@ -50,18 +53,19 @@ This file tracks the behavior we are trying to match from the original Amiga gam
 | Heading | Recovered heading byte/table | 12 vectors, 16 ticks per direction | Implemented in `FlightModelOriginal` |
 | Turn input | Recovered handler output | `-4`, `0`, `+4` | Implemented in `FlightModelOriginal` |
 | Runway acceleration | Recovered runway update | `speed += 0x0005`, capped at `0x0300` | Implemented in `FlightModelOriginal` |
-| Takeoff | Recovered runway branch | `speed >= 0x0180` plus turn input | Implemented in `FlightModelOriginal` |
+| Runway-to-flight branch | Recovered branch at `0x00c4f9e2` | turn input switches handler; low speed then enters recovery | Implemented in `FlightModelOriginal` |
 | Flight speed deltas | Recovered table at `0x00c502f2` | `[0,0,-1,-3,-1,0,0,0,1,3,1,0]` | Implemented in `FlightModelOriginal` |
 | Stall/recovery entry | Recovered branch | `y < 0x1600 && speed < 0x0180` enters recovery | Implemented in `FlightModelOriginal` |
 | Recovery exit | Recovered branch | heading index `9` and `vy * 2 >= 0x0180` | Implemented in `FlightModelOriginal` |
+| Projectile spawn | Recovered shot path at `0x00c4fc94` | cooldown `0x20`, speed scalar `0x0400`, nose scalar `0x00c0` | Implemented for original-flight planes |
+| Explosion timing | Recovered crash path at `0x00c4fb44` | heading/countdown state machine before runway return | Implemented for original-flight planes |
 | HUD | Emulator shows bottom life counters | large bottom counters | Implemented |
-| Setup | Emulator/manual show F1-F4/F5 flow | F1-F4 toggle active, F5 start | Partial: control-source cycling still needed |
+| Setup | Runtime assignment table + emulator/manual F1-F4/F5 flow | F1-F4 cycle labels, F5 start | Implemented for keyboard shell labels/inactive slots |
 
 ## Next Parity Gaps
 
-1. Replace simple F1-F4 active toggles with true control-source cycling plus inactive state.
-2. Compare `FlightModelOriginal` takeoff and stall timing against FS-UAE footage, then adjust only coordinate mapping or shell input semantics unless the extraction is proven wrong.
-3. Add ground collision deaths after flight, preserving runway safety before takeoff.
-4. Add explosion/death feedback and life decrement timing.
-5. Measure bullet speed, fire cadence, and collision size from emulator footage.
-6. Tune cloud placement/motion and arena proportions against captures.
+1. Compare corrected `FlightModelOriginal` takeoff, stall, projectile, and explosion timing against FS-UAE footage, then adjust only coordinate mapping or shell input semantics unless the extraction is proven wrong.
+2. Add original projectile slot/lifetime/collision layout rather than the current Swift bullet lifetime and circular hit radius.
+3. Add visible explosion/death feedback from the recovered crash path.
+4. Map each original assignment handler to real local keyboard/controller inputs instead of shell-only labels.
+5. Tune cloud placement/motion and arena proportions against captures.

@@ -38,6 +38,16 @@ func runChecks() {
     )
     check(originalFireRunway.state.speed == 0x0005, "original model should add +0x0005 speed per runway fire tick")
 
+    let originalRightFacing = originalModel.toFlightState(FlightOriginalState(x: 0x4300, y: 0x8600, heading: 0x60))
+    check(abs(originalRightFacing.angle) < 0.001, "original heading 0x60 should render facing right")
+
+    let originalLowSpeedTurn = originalModel.step(
+        state: FlightOriginalState(x: 0x4300, y: 0x8600, speed: 0x0010, heading: 0x60, mode: .runway),
+        input: FlightOriginalInput(turnControl: 4, thrustPressed: true),
+        environmentCollisionMask: 0
+    )
+    check(originalLowSpeedTurn.state.mode == .recovery, "original low-speed runway turn should enter recovery instead of staying runway")
+
     originalState = originalFireRunway.state
     for _ in 0..<80 {
         originalState = originalModel.step(
@@ -53,6 +63,24 @@ func runChecks() {
         environmentCollisionMask: 0
     )
     check(originalTakeoff.state.mode == .flight || originalTakeoff.state.mode == .recovery, "original model should leave runway after threshold speed plus turn")
+
+    var originalGunState = FlightOriginalState(x: 0x5600, y: 0x6000, speed: 0x0200, heading: 0x60, mode: .flight)
+    let originalGunStep = originalModel.step(
+        state: originalGunState,
+        input: FlightOriginalInput(thrustPressed: true),
+        environmentCollisionMask: 0
+    )
+    check(originalGunStep.projectile != nil, "original model should spawn a projectile when firing in flight")
+    check(originalGunStep.state.counter == 0x20, "original projectile spawn should set cooldown to 0x20")
+
+    originalGunState = originalGunStep.state
+    let originalCooldownStep = originalModel.step(
+        state: originalGunState,
+        input: FlightOriginalInput(thrustPressed: true),
+        environmentCollisionMask: 0
+    )
+    check(originalCooldownStep.projectile == nil, "original projectile cooldown should prevent immediate refire")
+    check(originalCooldownStep.state.counter == 0x1f, "original projectile cooldown should decrement by one tick")
 
     var runwayModel = CombatModel(seed: 0x777)
     runwayModel.flightModel.config.groundAltitude = 90
@@ -88,6 +116,62 @@ func runChecks() {
         }
     }
     check(takeoffPhase == .flying, "runway plane should transition to flying after enough speed and rotation")
+
+    var originalCombatModel = CombatModel(seed: 0x999)
+    let originalFlight = FlightOriginalState(x: 0x5600, y: 0x6000, speed: 0x0200, heading: 0x60, mode: .flight)
+    let originalCombatPlane = CombatPlaneState(
+        playerID: 0,
+        flight: originalModel.toFlightState(originalFlight),
+        originalFlight: originalFlight,
+        phase: .flying,
+        livesRemaining: 2
+    )
+    let originalProjectileStep = originalCombatModel.step(
+        state: CombatState(planes: [originalCombatPlane]),
+        inputs: [0: CombatInput(flight: FlightInput(firePressed: true), fire: true)],
+        deltaTime: 1.0 / 50.0
+    )
+    check(originalProjectileStep.bulletsFired == 1, "original combat plane should emit one original projectile")
+    check(originalProjectileStep.state.bullets.count == 1, "original projectile should be added to combat bullets")
+
+    let explodingOriginal = FlightOriginalState(
+        x: 0x5600,
+        y: 0x6000,
+        speed: 0,
+        heading: 0x7f,
+        counter: 4,
+        mode: .exploding,
+        livesRemaining: 2
+    )
+    var originalExplosionState = CombatState(planes: [
+        CombatPlaneState(
+            playerID: 0,
+            flight: originalModel.toFlightState(explodingOriginal),
+            originalFlight: explodingOriginal,
+            phase: .dead,
+            isAlive: false,
+            livesRemaining: 2
+        )
+    ])
+    let originalExplosionFirstStep = originalCombatModel.step(
+        state: originalExplosionState,
+        inputs: [:],
+        deltaTime: 1.0 / 50.0
+    )
+    check(originalExplosionFirstStep.respawns.isEmpty, "original explosion should not respawn immediately")
+    originalExplosionState = originalExplosionFirstStep.state
+    var originalRespawned = false
+    for _ in 0..<140 {
+        let step = originalCombatModel.step(state: originalExplosionState, inputs: [:], deltaTime: 1.0 / 50.0)
+        originalExplosionState = step.state
+        if !step.respawns.isEmpty {
+            originalRespawned = true
+            break
+        }
+    }
+    check(originalRespawned, "original explosion should eventually return to runway")
+    check(originalExplosionState.planes[0].livesRemaining == 1, "original explosion respawn should consume one life")
+    check(originalExplosionState.planes[0].phase == .runway, "original explosion respawn should return plane to runway")
 
     var combatModel = CombatModel(seed: 0x1234)
     combatModel.flightModel.config.gravity = 0

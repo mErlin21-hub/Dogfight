@@ -162,10 +162,12 @@ The flight loop is a state machine, not continuous aerodynamics.
 
 1. Runway mode waits for fire/control latch.
 2. While no turn is held, fire adds `0x0005` speed per tick and integrates forward.
-3. Once turn input is present, the update function switches to active flight.
+3. Once turn input is present, the update function switches to active flight immediately.
 4. Active flight updates heading, applies the speed delta table, spawns shots when fire is held, clamps speed, integrates position, and checks collision/ground.
-5. Low-altitude and low-speed conditions switch to recovery.
+5. Low-altitude or low-speed conditions switch to recovery; this is an OR branch in the 68k code, not an AND condition.
 6. Recovery applies a gravity-like increment to vertical velocity and exits only when heading bucket `9` and vertical speed are sufficient.
+
+Adapter warning: the heading byte is not a simple linear Swift angle. Rendering should use the recovered heading vector bucket. For example, heading `0x60` indexes vector `(8, 0)` and must render facing right.
 
 Speed delta table at `0x00c502f2`:
 
@@ -190,12 +192,12 @@ This is the next best extraction target for improving bullet speed, muzzle posit
 
 ## Current Swift Mapping
 
-The recovered flight model is implemented in `PhysicsPrototype/Sources/DogfightPhysics/FlightModelOriginal.swift`.
+The recovered flight model is implemented in `PhysicsPrototype/Sources/DogfightPhysics/FlightModelOriginal.swift`. Combat integration in `PhysicsPrototype/Sources/DogfightPhysics/CombatModel.swift` now uses the original projectile spawn output for original-flight planes and keeps original exploding planes in the recovered countdown/respawn state machine.
 
 Known gaps to extract next:
 
-1. Exact projectile lifecycle and collision slot layout.
-2. Life decrement ownership around `+0x28` and crash/respawn path.
-3. Exact setup assignment cycling table order and inactive-slot semantics.
-4. Explosion animation/counter timing and color writes.
+1. Exact projectile lifecycle and collision slot layout after spawn.
+2. Life decrement ownership around `+0x28` for all non-projectile crash cases.
+3. Exact setup handler-to-device mapping for modern keyboard/controller inputs.
+4. Explosion animation/color writes.
 5. Arena coordinate mapping from original world units to Swift renderer pixels.

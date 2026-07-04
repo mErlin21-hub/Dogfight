@@ -153,7 +153,17 @@ public struct CombatModel: Sendable {
 
             if plane.isAlive {
                 if plane.originalFlight != nil {
-                    stepOriginalFlight(&plane, input: input)
+                    if let projectile = stepOriginalFlight(&plane, input: input) {
+                        let mappedProjectile = originalFlightModel.toFlightProjectile(projectile)
+                        next.bullets.append(
+                            CombatBullet(
+                                ownerID: plane.playerID,
+                                position: mappedProjectile.position,
+                                velocity: mappedProjectile.velocity
+                            )
+                        )
+                        bulletsFired += 1
+                    }
                 } else if plane.phase == .runway {
                     plane.flight = runwayStep(state: plane.flight, input: input, deltaTime: dt)
                     if plane.flight.speed >= config.runwayTakeoffSpeed && abs(input.flight.turn) > 0.05 {
@@ -168,7 +178,7 @@ public struct CombatModel: Sendable {
                 }
                 plane.fireCooldown = max(0, plane.fireCooldown - dt)
 
-                if plane.phase == .flying && input.fire && plane.fireCooldown <= 0 {
+                if plane.originalFlight == nil && plane.phase == .flying && input.fire && plane.fireCooldown <= 0 {
                     let muzzleOffset = plane.flight.facing * (config.planeRadius + 8)
                     let muzzlePosition = plane.flight.position + muzzleOffset
                     let bulletVelocity = plane.flight.facing * config.bulletSpeed + plane.flight.velocity * 0.25
@@ -182,13 +192,20 @@ public struct CombatModel: Sendable {
                     plane.fireCooldown = config.fireCooldown
                     bulletsFired += 1
                 }
+            } else if plane.originalFlight?.mode == .exploding {
+                stepOriginalExplosion(&plane)
+                if plane.phase == .runway {
+                    respawns.append(CombatRespawn(playerID: plane.playerID, position: plane.flight.position))
+                }
             } else {
                 plane.respawnTimer = max(0, plane.respawnTimer - dt)
                 if plane.respawnTimer == 0 && plane.livesRemaining > 0 {
-                    let originalRespawn = originalRunwayState(for: plane.playerID)
-                    plane.originalFlight = originalRespawn
-                    plane.flight = originalFlightModel.toFlightState(originalRespawn)
-                    plane.phase = .runway
+                    plane.flight.position = chooseSpawnPosition(avoiding: next.planes)
+                    plane.flight.velocity = .zero
+                    plane.flight.angle = randomAngle()
+                    plane.flight.angularVelocity = 0
+                    plane.flight.isStalled = false
+                    plane.phase = .flying
                     plane.isAlive = true
                     respawns.append(CombatRespawn(playerID: plane.playerID, position: plane.flight.position))
                 }
@@ -223,18 +240,7 @@ public struct CombatModel: Sendable {
                 let hitDistance = config.planeRadius + config.bulletRadius
                 if delta.length <= hitDistance {
                     next.bullets[bulletIndex].isAlive = false
-                    next.planes[planeIndex].isAlive = false
-                    next.planes[planeIndex].livesRemaining = max(0, next.planes[planeIndex].livesRemaining - 1)
-                    if next.planes[planeIndex].livesRemaining > 0 {
-                        next.planes[planeIndex].phase = .dead
-                        next.planes[planeIndex].respawnTimer = respawnDelay()
-                    } else {
-                        next.planes[planeIndex].phase = .eliminated
-                        next.planes[planeIndex].respawnTimer = 0
-                    }
-                    next.planes[planeIndex].flight.velocity = .zero
-                    next.planes[planeIndex].flight.angularVelocity = 0
-                    next.planes[planeIndex].originalFlight = nil
+                    registerHit(on: &next.planes[planeIndex])
                     hits.append(CombatHit(shooterID: bullet.ownerID, targetID: plane.playerID))
 
                     if let shooterIndex = next.planes.firstIndex(where: { $0.playerID == bullet.ownerID }) {
@@ -250,8 +256,79 @@ public struct CombatModel: Sendable {
         return CombatStepResult(state: next, hits: hits, respawns: respawns, bulletsFired: bulletsFired)
     }
 
-    private func stepOriginalFlight(_ plane: inout CombatPlaneState, input: CombatInput) {
+    private mutating func registerHit(on plane: inout CombatPlaneState) {
+        if let originalState = plane.originalFlight {
+            plane.originalFlight = FlightOriginalState(
+                x: originalState.x,
+                y: originalState.y,
+                speed: originalState.speed,
+                vx: originalState.vx,
+                vy: originalState.vy,
+                heading: 0x7f,
+                turnInput: 0,
+                fireLatch: false,
+                counter: 4,
+                collisionWord: originalState.collisionWord,
+                mode: .exploding,
+                livesRemaining: plane.livesRemaining
+            )
+            plane.phase = .dead
+            plane.isAlive = false
+            plane.respawnTimer = 0
+            plane.flight.velocity = .zero
+            plane.flight.angularVelocity = 0
+            return
+        }
+
+        plane.isAlive = false
+        plane.livesRemaining = max(0, plane.livesRemaining - 1)
+        if plane.livesRemaining > 0 {
+            plane.phase = .dead
+            plane.respawnTimer = respawnDelay()
+        } else {
+            plane.phase = .eliminated
+            plane.respawnTimer = 0
+        }
+        plane.flight.velocity = .zero
+        plane.flight.angularVelocity = 0
+    }
+
+    private func stepOriginalExplosion(_ plane: inout CombatPlaneState) {
         guard let originalState = plane.originalFlight else { return }
+        let result = originalFlightModel.step(
+            state: sync(originalState, livesRemaining: plane.livesRemaining),
+            input: FlightOriginalInput(),
+            environmentCollisionMask: 0
+        )
+        plane.originalFlight = result.state
+        plane.flight = originalFlightModel.toFlightState(result.state)
+        plane.livesRemaining = result.state.livesRemaining
+
+        switch result.state.mode {
+        case .inactive:
+            plane.phase = .eliminated
+            plane.isAlive = false
+        case .runway where result.state.livesRemaining <= 0:
+            plane.phase = .eliminated
+            plane.isAlive = false
+        case .runway:
+            plane.phase = .runway
+            plane.isAlive = true
+            plane.respawnTimer = 0
+        case .flight:
+            plane.phase = .flying
+            plane.isAlive = true
+        case .recovery:
+            plane.phase = .recovery
+            plane.isAlive = true
+        case .exploding:
+            plane.phase = .dead
+            plane.isAlive = false
+        }
+    }
+
+    private func stepOriginalFlight(_ plane: inout CombatPlaneState, input: CombatInput) -> FlightOriginalProjectile? {
+        guard let originalState = plane.originalFlight else { return nil }
         let turnControl: Int
         if input.flight.turn < -0.05 {
             turnControl = -4
@@ -262,12 +339,13 @@ public struct CombatModel: Sendable {
         }
 
         let result = originalFlightModel.step(
-            state: originalState,
+            state: sync(originalState, livesRemaining: plane.livesRemaining),
             input: FlightOriginalInput(turnControl: turnControl, thrustPressed: input.fire || input.flight.thrusting),
             environmentCollisionMask: 0
         )
         plane.originalFlight = result.state
         plane.flight = originalFlightModel.toFlightState(result.state)
+        plane.livesRemaining = result.state.livesRemaining
 
         switch result.state.mode {
         case .inactive:
@@ -283,6 +361,25 @@ public struct CombatModel: Sendable {
             plane.phase = .dead
             plane.isAlive = false
         }
+
+        return result.projectile
+    }
+
+    private func sync(_ state: FlightOriginalState, livesRemaining: Int) -> FlightOriginalState {
+        FlightOriginalState(
+            x: state.x,
+            y: state.y,
+            speed: state.speed,
+            vx: state.vx,
+            vy: state.vy,
+            heading: state.heading,
+            turnInput: state.turnInput,
+            fireLatch: state.fireLatch,
+            counter: state.counter,
+            collisionWord: state.collisionWord,
+            mode: state.mode,
+            livesRemaining: livesRemaining
+        )
     }
 
     private func runwayStep(state: FlightState, input: CombatInput, deltaTime: Double) -> FlightState {
@@ -322,17 +419,6 @@ public struct CombatModel: Sendable {
 
     private mutating func respawnDelay() -> Double {
         randomDouble(config.respawnDelayLower, config.respawnDelayUpper)
-    }
-
-    private func originalRunwayState(for playerID: Int) -> FlightOriginalState {
-        let xPositions = [0x3c00, 0x5000, 0x6400, 0xa200]
-        let heading: UInt8 = playerID == 3 ? 0x00 : 0x60
-        return FlightOriginalState(
-            x: xPositions[playerID % xPositions.count],
-            y: FlightModelOriginal.worldYMax,
-            heading: heading,
-            mode: .runway
-        )
     }
 
     private mutating func chooseSpawnPosition(avoiding planes: [CombatPlaneState]) -> Vector2 {

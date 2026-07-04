@@ -40,6 +40,38 @@ private struct PlayerBindings {
     let fire: Set<UInt16>
 }
 
+private enum ControlAssignment: Int, CaseIterable {
+    case firstJoystick
+    case secondJoystick
+    case keysShiftZX
+    case cursorKeys
+    case thirdJoystick
+    case fourthJoystick
+    case outToLunch
+
+    var label: String {
+        switch self {
+        case .firstJoystick: return "FIRST JOYSTICK"
+        case .secondJoystick: return "SECOND JOYSTICK"
+        case .keysShiftZX: return "KEYS <SHIFT=Z=X>"
+        case .cursorKeys: return "CURSOR KEYS"
+        case .thirdJoystick: return "THIRD JOYSTICK"
+        case .fourthJoystick: return "FOURTH JOYSTICK"
+        case .outToLunch: return "OUT TO LUNCH"
+        }
+    }
+
+    var isActive: Bool {
+        self != .outToLunch
+    }
+
+    func next() -> ControlAssignment {
+        let cases = Self.allCases
+        let nextIndex = (rawValue + 1) % cases.count
+        return cases[nextIndex]
+    }
+}
+
 private let controlBindings: [Int: PlayerBindings] = [
     0: PlayerBindings(
         turnLeft: [DogfightKeyCode.a.rawValue],
@@ -117,6 +149,7 @@ final class DogfightShellViewModel: ObservableObject {
     private var matchModel: MatchModel
     private var timer: Timer?
     private var pressedKeys: Set<UInt16>
+    private var controlAssignments: [Int: ControlAssignment]
     private var simulationAccumulator: Double
     private var lastTickTime: Date?
     private var isPaused: Bool
@@ -132,11 +165,18 @@ final class DogfightShellViewModel: ObservableObject {
         matchModel.config.minPlayersToStart = 2
         matchModel.config.timeLimit = 180
 
+        let initialAssignments: [Int: ControlAssignment] = [
+            0: .keysShiftZX,
+            1: .cursorKeys,
+            2: .outToLunch,
+            3: .outToLunch
+        ]
+
         let seats = [
-            MatchSeat(playerID: 0, displayName: "Blue", isActive: true, isReady: false),
-            MatchSeat(playerID: 1, displayName: "Orange", isActive: true, isReady: false),
-            MatchSeat(playerID: 2, displayName: "Green", isActive: true, isReady: false),
-            MatchSeat(playerID: 3, displayName: "Purple", isActive: true, isReady: false)
+            MatchSeat(playerID: 0, displayName: "Blue", isActive: initialAssignments[0]?.isActive ?? false, isReady: false),
+            MatchSeat(playerID: 1, displayName: "Orange", isActive: initialAssignments[1]?.isActive ?? false, isReady: false),
+            MatchSeat(playerID: 2, displayName: "Green", isActive: initialAssignments[2]?.isActive ?? false, isReady: false),
+            MatchSeat(playerID: 3, displayName: "Purple", isActive: initialAssignments[3]?.isActive ?? false, isReady: false)
         ]
 
         let originalModel = FlightModelOriginal()
@@ -163,6 +203,7 @@ final class DogfightShellViewModel: ObservableObject {
         )
 
         pressedKeys = []
+        controlAssignments = initialAssignments
         simulationAccumulator = 0
         lastTickTime = nil
         isPaused = false
@@ -228,6 +269,9 @@ final class DogfightShellViewModel: ObservableObject {
 
     private func keyboardInput(for playerID: Int) -> CombatInput {
         let bindings = controlBindings[playerID] ?? controlBindings[0]!
+        guard controlAssignments[playerID]?.isActive ?? true else {
+            return CombatInput()
+        }
         let turnLeft = pressedKeys.hasAny(in: bindings.turnLeft)
         let turnRight = pressedKeys.hasAny(in: bindings.turnRight)
         let thrusting = pressedKeys.hasAny(in: bindings.thrust)
@@ -249,13 +293,13 @@ final class DogfightShellViewModel: ObservableObject {
     private func handleCommandKey(_ keyCode: UInt16) -> Bool {
         switch keyCode {
         case DogfightKeyCode.f1.rawValue:
-            toggleSeat(0)
+            cycleSeatAssignment(0)
         case DogfightKeyCode.f2.rawValue:
-            toggleSeat(1)
+            cycleSeatAssignment(1)
         case DogfightKeyCode.f3.rawValue:
-            toggleSeat(2)
+            cycleSeatAssignment(2)
         case DogfightKeyCode.f4.rawValue:
-            toggleSeat(3)
+            cycleSeatAssignment(3)
         case DogfightKeyCode.f5.rawValue:
             readyActiveSeats()
         case DogfightKeyCode.p.rawValue:
@@ -270,10 +314,13 @@ final class DogfightShellViewModel: ObservableObject {
         return true
     }
 
-    private func toggleSeat(_ playerID: Int) {
+    private func cycleSeatAssignment(_ playerID: Int) {
         guard matchState.phase == .waiting,
               let index = matchState.seats.firstIndex(where: { $0.playerID == playerID }) else { return }
-        matchState.seats[index].isActive.toggle()
+        let current = controlAssignments[playerID] ?? .outToLunch
+        let next = current.next()
+        controlAssignments[playerID] = next
+        matchState.seats[index].isActive = next.isActive
         matchState.seats[index].isReady = false
     }
 
@@ -290,6 +337,7 @@ final class DogfightShellViewModel: ObservableObject {
         matchState = fresh.matchState
         matchModel = fresh.matchModel
         pressedKeys = fresh.pressedKeys
+        controlAssignments = fresh.controlAssignments
         isPaused = false
         simulationAccumulator = 0
         lastTickTime = nil
@@ -305,7 +353,11 @@ final class DogfightShellViewModel: ObservableObject {
     }
 
     func bindingsSummary() -> String {
-        "F1-F4 toggle slots   F5 start   P pause   Q quit"
+        "F1-F4 cycle controls   F5 start   P pause   Q quit"
+    }
+
+    func assignmentLabel(for playerID: Int) -> String {
+        (controlAssignments[playerID] ?? .outToLunch).label
     }
 
     func seatSummary() -> [MatchSeat] {
@@ -416,7 +468,7 @@ struct DogfightShellView: View {
                         .frame(width: 14, height: 14)
                     Text("F\(seat.playerID + 1)")
                         .font(.system(size: 18, weight: .bold, design: .monospaced))
-                    Text(seat.isActive ? "Player \(seat.playerID + 1)" : "Out to Lunch")
+                    Text(viewModel.assignmentLabel(for: seat.playerID))
                         .font(.system(size: 18, weight: .semibold, design: .rounded))
                 }
             }

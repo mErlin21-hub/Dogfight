@@ -85,6 +85,14 @@ public struct FlightOriginalStepResult: Equatable, Sendable {
     public var state: FlightOriginalState
     public var enteredStallRecovery: Bool
     public var enteredExplosion: Bool
+    public var projectile: FlightOriginalProjectile?
+}
+
+public struct FlightOriginalProjectile: Equatable, Sendable {
+    public var x: Int
+    public var y: Int
+    public var vx: Int
+    public var vy: Int
 }
 
 public struct FlightModelOriginal: Sendable {
@@ -95,6 +103,7 @@ public struct FlightModelOriginal: Sendable {
     public static let arenaWidth = 1920.0
     public static let arenaYMin = 90.0
     public static let arenaYMax = 990.0
+    public static let projectileVerticalLimit = 0x6F80
 
     /// Heading table recovered at 0x00c502c2. Entries are signed pairs.
     private static let headingTable: [(dx: Int, dy: Int)] = [
@@ -117,6 +126,7 @@ public struct FlightModelOriginal: Sendable {
         var next = state
         var enteredStallRecovery = false
         var enteredExplosion = false
+        var projectile: FlightOriginalProjectile?
 
         next.turnInput = normalizedTurnInput(input.turnControl)
         next.fireLatch = input.thrustPressed
@@ -125,14 +135,14 @@ public struct FlightModelOriginal: Sendable {
         case .inactive:
             break
         case .runway:
-            let exploded = updateRunway(&next, environmentCollisionMask: environmentCollisionMask)
+            let exploded = updateRunway(&next, environmentCollisionMask: environmentCollisionMask, projectile: &projectile)
             enteredExplosion = exploded
         case .flight:
-            let transition = updateFlight(&next, environmentCollisionMask: environmentCollisionMask)
+            let transition = updateFlight(&next, environmentCollisionMask: environmentCollisionMask, projectile: &projectile)
             enteredStallRecovery = transition == .recovery
             enteredExplosion = transition == .exploding
         case .recovery:
-            let transition = updateRecovery(&next, environmentCollisionMask: environmentCollisionMask)
+            let transition = updateRecovery(&next, environmentCollisionMask: environmentCollisionMask, projectile: &projectile)
             enteredExplosion = transition == .exploding
         case .exploding:
             updateExploding(&next)
@@ -141,13 +151,28 @@ public struct FlightModelOriginal: Sendable {
         return FlightOriginalStepResult(
             state: next,
             enteredStallRecovery: enteredStallRecovery,
-            enteredExplosion: enteredExplosion
+            enteredExplosion: enteredExplosion,
+            projectile: projectile
         )
     }
 
+    public func toFlightProjectile(_ projectile: FlightOriginalProjectile) -> (position: Vector2, velocity: Vector2) {
+        let xRange = Double(Self.worldXMax - Self.worldXMin)
+        let yRange = Double(Self.worldYMax - Self.worldYMin)
+        let arenaYRange = Self.arenaYMax - Self.arenaYMin
+        let xScale = Self.arenaWidth / xRange
+        let yScale = arenaYRange / yRange
+
+        let mappedX = (Double(projectile.x) * xScale).clamped(0, Self.arenaWidth)
+        let normalizedY = (Double(projectile.y) * yScale).clamped(0, arenaYRange)
+        let mappedY = (Self.arenaYMax - normalizedY).clamped(Self.arenaYMin, Self.arenaYMax)
+        let mappedVx = Double(projectile.vx) * xScale * 50.0
+        let mappedVy = Double(-projectile.vy) * yScale * 50.0
+        return (Vector2(x: mappedX, y: mappedY), Vector2(x: mappedVx, y: mappedVy))
+    }
+
     public func toFlightState(_ state: FlightOriginalState) -> FlightState {
-        let headingRaw = Int(state.heading) % Int(Self.headingCycle)
-        let headingAngle = (Double(headingRaw) / Self.headingCycle) * (.pi * 2.0)
+        let headingAngle = flightAngle(for: state.heading)
         let xRange = Double(Self.worldXMax - Self.worldXMin)
         let yRange = Double(Self.worldYMax - Self.worldYMin)
         let arenaYRange = Self.arenaYMax - Self.arenaYMin
@@ -192,7 +217,11 @@ public struct FlightModelOriginal: Sendable {
         )
     }
 
-    private func updateRunway(_ state: inout FlightOriginalState, environmentCollisionMask: Int) -> Bool {
+    private func updateRunway(
+        _ state: inout FlightOriginalState,
+        environmentCollisionMask: Int,
+        projectile: inout FlightOriginalProjectile?
+    ) -> Bool {
         if state.turnInput == 0 {
             guard state.fireLatch else {
                 return false
@@ -207,20 +236,21 @@ public struct FlightModelOriginal: Sendable {
             return false
         }
 
-        if state.speed < 0x0180 {
-            return false
-        }
-
         state.mode = .flight
-        let transition = updateFlight(&state, environmentCollisionMask: environmentCollisionMask)
+        let transition = updateFlight(&state, environmentCollisionMask: environmentCollisionMask, projectile: &projectile)
         return transition == .exploding
     }
 
-    private func updateFlight(_ state: inout FlightOriginalState, environmentCollisionMask: Int) -> FlightOriginalMode {
+    private func updateFlight(
+        _ state: inout FlightOriginalState,
+        environmentCollisionMask: Int,
+        projectile: inout FlightOriginalProjectile?
+    ) -> FlightOriginalMode {
         updateHeading(&state)
 
         let headingIndex = headingNibble(state.heading)
         state.speed += Self.turnDeltaTable[headingIndex]
+        projectile = spawnProjectileIfNeeded(&state)
         state.speed = min(state.speed, 0x0300)
 
         computeVelocity(&state)
@@ -231,7 +261,7 @@ public struct FlightModelOriginal: Sendable {
             return .exploding
         }
 
-        if state.y < 0x1600, state.speed < 0x0180 {
+        if state.y < 0x1600 {
             state.speed = 0x0180
             computeVelocity(&state)
             state.vy = 0
@@ -239,11 +269,21 @@ public struct FlightModelOriginal: Sendable {
             return .recovery
         }
 
+        if state.speed < 0x0180 {
+            state.mode = .recovery
+            return .recovery
+        }
+
         return .flight
     }
 
-    private func updateRecovery(_ state: inout FlightOriginalState, environmentCollisionMask: Int) -> FlightOriginalMode {
+    private func updateRecovery(
+        _ state: inout FlightOriginalState,
+        environmentCollisionMask: Int,
+        projectile: inout FlightOriginalProjectile?
+    ) -> FlightOriginalMode {
         updateHeading(&state)
+        projectile = spawnProjectileIfNeeded(&state)
 
         state.x += state.vx
         state.x = wrappedWorldX(state.x)
@@ -320,6 +360,38 @@ public struct FlightModelOriginal: Sendable {
         let vector = Self.headingTable[headingIndex]
         state.vx = (state.speed * vector.dx) >> 4
         state.vy = (state.speed * vector.dy) >> 4
+    }
+
+    private func flightAngle(for heading: UInt8) -> Double {
+        let vector = Self.headingTable[headingNibble(heading)]
+        return atan2(Double(-vector.dy), Double(vector.dx))
+    }
+
+    private func spawnProjectileIfNeeded(_ state: inout FlightOriginalState) -> FlightOriginalProjectile? {
+        if state.counter > 0 {
+            state.counter -= 1
+            return nil
+        }
+
+        guard state.fireLatch else {
+            return nil
+        }
+
+        let headingIndex = headingNibble(state.heading)
+        let vector = Self.headingTable[headingIndex]
+        state.counter = 0x20
+
+        let projectileVx = (0x0400 * vector.dx) >> 4
+        let projectileVy = (0x0400 * vector.dy) >> 4
+        let noseX = (0x00C0 * vector.dx) >> 4
+        let noseY = (0x00C0 * vector.dy) >> 4
+        let projectileX = state.x - Self.worldXMin + noseX
+        let projectileY = state.y - Self.worldYMin + noseY
+        guard projectileX != 0, projectileY < Self.projectileVerticalLimit else {
+            return nil
+        }
+
+        return FlightOriginalProjectile(x: projectileX, y: projectileY, vx: projectileVx, vy: projectileVy)
     }
 
     private func integratePosition(_ state: inout FlightOriginalState) {
