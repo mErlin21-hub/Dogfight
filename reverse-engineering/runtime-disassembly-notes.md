@@ -1,0 +1,201 @@
+# Runtime Disassembly Notes
+
+These notes summarize what was learned from the recovered live runtime block, not from a guessed physics model.
+
+## Runtime Region
+
+- File: `runtime/dogfight-runtime-region.bin`
+- Base address: `0x00c4e830`
+- End address: `0x00c5034c`
+- Size: `0x1b1c` / `6940` bytes
+- SHA-256: `a5cbeccc0a51de297df4679641c6f6c03a6400a9ff615886093ded4bfdc732f5`
+
+The on-disk Amiga executable still matters for boot/depacking, but this runtime block is the useful gameplay reference.
+
+## High-Signal Runtime Function Map
+
+| Address | Meaning |
+| --- | --- |
+| `0x00c4e838` | Runtime bootstrap and graphics library setup. |
+| `0x00c4e8c8` | Top-level init path; calls display/object setup. |
+| `0x00c4eed8` | Title/credits text draw sequence. |
+| `0x00c4eff0` | Setup/menu loop rendering and setup input polling. |
+| `0x00c4f216` / `0x00c4f234` | Slot assignment cycling/render update. |
+| `0x00c4f2b8` | Gameplay loop. |
+| `0x00c4f4ea` | Game-over/winner messaging path. |
+| `0x00c4f862` | Pause wait loop. |
+| `0x00c4f8d0` | Plane init/respawn setup. |
+| `0x00c4f994` | Pre-launch gate. |
+| `0x00c4f9e2` | Runway acceleration / active flight entry path. |
+| `0x00c4fa28` | Active flight update. |
+| `0x00c4fac4` | Stall/dive recovery update. |
+| `0x00c4fb44` | Crash/explosion and respawn cycle. |
+| `0x00c4fbf2` | Angle update from turn input. |
+| `0x00c4fc22` | Velocity vector from speed and heading. |
+| `0x00c4fc4e` | Position integration. |
+| `0x00c4fc74` | Collision/ground gate. |
+| `0x00c4fc94` | Shot spawn / projectile seed. |
+| `0x00c4fd5c` | `OUT TO LUNCH` control handler. |
+| `0x00c4fd6a` | First joystick handler. |
+| `0x00c4fd84` | Second joystick handler. |
+| `0x00c4fdc2` | `KEYS <SHIFT=Z=X>` handler. |
+| `0x00c4fde6` | Cursor keys handler. |
+| `0x00c4fe0a` | Third joystick handler. |
+| `0x00c4fe22` | Fourth joystick handler. |
+| `0x00c4ff2a` | Descriptor commit to hardware registers. |
+
+## Recovered Runtime Strings
+
+- `VER: Dogfight_Simulator 1.2b (12-12-94)`
+- `FIRST JOYSTICK`
+- `SECOND JOYSTICK`
+- `KEYS <SHIFT=Z=X>`
+- `CURSOR KEYS`
+- `THIRD JOYSTICK`
+- `FOURTH JOYSTICK`
+- `OUT TO LUNCH`
+- `PRESS F5 TO START`
+- `OR ESC TO QUIT`
+- `;; PAUSED ;;`
+- `GAME OVER`
+- `PLAYER x`
+- `IS THE WINNER`
+- `IT[S A DRAW`
+
+## Setup Input Mapping
+
+The setup loop around `0x00c4f0f0` checks debounced key flags:
+
+| Key flag | Meaning |
+| --- | --- |
+| `0xc5064e` | Cycle slot 1 assignment. |
+| `0xc5064f` | Cycle slot 2 assignment. |
+| `0xc50650` | Cycle slot 3 assignment. |
+| `0xc50651` | Cycle slot 4 assignment. |
+| `0xc50652` | Start match, F5 path. |
+| `0xc50643` | Setup exit path, Esc path. |
+
+Assignment table at `0xc50262` pairs each visible label with a handler pointer.
+
+## Gameplay Pause/Quit Path
+
+The main gameplay loop around `0x00c4f2b8` checks:
+
+| Key flag | Meaning |
+| --- | --- |
+| `0xc50617` | Pause trigger, calls pause flow at `0x00c4f862`. |
+| `0xc5060e` | Quit/exit condition path. |
+
+This matches the original manual behavior: `P` pauses and `Q` quits.
+
+## Plane State Fields Identified
+
+Offsets are relative to the per-plane state pointer in `a0`.
+
+| Offset | Meaning |
+| --- | --- |
+| `+0x04` | Current plane update function pointer. |
+| `+0x08` | Associated render/object pointer. |
+| `+0x18` | Collision/mask word used by collision gate. |
+| `+0x1a` | Player/color/collision-related word, used during explosion setup. |
+| `+0x1c` | World X coordinate. |
+| `+0x1e` | World Y coordinate. |
+| `+0x20` | Scalar speed. |
+| `+0x22` | X velocity. |
+| `+0x24` | Y velocity. |
+| `+0x26` | Hardware color/register offset used during crash color writes. |
+| `+0x28` | Lives/active flag checked during respawn cycle. |
+| `+0x29` | Heading byte. |
+| `+0x2a` | Turn input byte. |
+| `+0x2b` | Fire/control latch. |
+| `+0x2c` | Cooldown/counter byte, used by shots and explosion timing. |
+
+## Extracted Flight Constants
+
+| Constant | Original evidence | Meaning |
+| --- | --- | --- |
+| `0x0005` | `addi.w #$5, $20(a0)` at `0x00c4f9ea` | Runway acceleration per tick. |
+| `0x0300` | clamps at `0x00c4f9f0` and `0x00c4fa40` | Speed cap. |
+| `0x0180` | threshold/clamp around `0x00c4fa74` and `0x00c4fa80` | Takeoff/stall/recovery speed threshold. |
+| `0x1600` | compare at `0x00c4fa6a` and `0x00c4fb04` | Low-altitude/stall recovery gate. |
+| `0x8600` | compare at `0x00c4fc82` | Ground/world lower limit collision gate. |
+| `0x3700` | projectile seed subtract at `0x00c4fd02` | World X base offset. |
+| `0x1200` | projectile seed subtract at `0x00c4fd16` | World Y base offset. |
+| `0x6f80` | projectile vertical compare at `0x00c4fd20` | Projectile/world vertical limit. |
+| `0x20` | shot cooldown set at `0x00c4fcc2` | Shot cooldown ticks. |
+| `0x0400` | shot speed seed at `0x00c4fcc8` | Projectile speed scalar before heading vector multiply. |
+| `0x00c502c2` | lookup in `0x00c4fc22` and `0x00c4fc94` | Heading vector table. |
+| `0x00c502f2` | lookup in active flight update | Turn/heading speed delta table. |
+
+## Heading And Velocity Model
+
+Heading vector table at `0x00c502c2`:
+
+```text
+(-8, 0), (-7, -4), (-4, -7), (0, -8),
+(4, -7), (7, -4), (8, 0), (7, 4),
+(4, 7), (0, 8), (-4, 7), (-7, 4)
+```
+
+Velocity update at `0x00c4fc22`:
+
+```text
+headingIndex = headingByte >> 4
+(dx, dy) = headingTable[headingIndex]
+vx = (speed * dx) >> 4
+vy = (speed * dy) >> 4
+```
+
+Turn input is byte-sized and normalized by handlers to:
+
+```text
+0xfc = -4
+0x00 = 0
+0x04 = +4
+```
+
+The heading byte is updated by `angle += turn_input` at `0x00c4fbf2`, with wrap correction near nibbles `0x0f` and `0x0c`.
+
+## Flight Update Behavior
+
+The flight loop is a state machine, not continuous aerodynamics.
+
+1. Runway mode waits for fire/control latch.
+2. While no turn is held, fire adds `0x0005` speed per tick and integrates forward.
+3. Once turn input is present, the update function switches to active flight.
+4. Active flight updates heading, applies the speed delta table, spawns shots when fire is held, clamps speed, integrates position, and checks collision/ground.
+5. Low-altitude and low-speed conditions switch to recovery.
+6. Recovery applies a gravity-like increment to vertical velocity and exits only when heading bucket `9` and vertical speed are sufficient.
+
+Speed delta table at `0x00c502f2`:
+
+```text
+0, 0, -1, -3, -1, 0, 0, 0, 1, 3, 1, 0
+```
+
+This explains why the original flight feel is discrete and arcade-like rather than lift/drag-based.
+
+## Shot Spawn Behavior
+
+Shot spawn around `0x00c4fc94`:
+
+- If cooldown byte `+0x2c` is nonzero, it decrements and returns.
+- If fire latch `+0x2b` is clear, it returns.
+- If a projectile slot is free, cooldown is set to `0x20`.
+- Projectile velocity uses heading table with speed scalar `0x0400`.
+- Projectile position starts from plane position minus world base offsets plus a nose offset based on heading vector and scalar `0x00c0`.
+- Vertical projectile limit compares against `0x6f80`.
+
+This is the next best extraction target for improving bullet speed, muzzle position, and fire cadence in the Swift prototype.
+
+## Current Swift Mapping
+
+The recovered flight model is implemented in `PhysicsPrototype/Sources/DogfightPhysics/FlightModelOriginal.swift`.
+
+Known gaps to extract next:
+
+1. Exact projectile lifecycle and collision slot layout.
+2. Life decrement ownership around `+0x28` and crash/respawn path.
+3. Exact setup assignment cycling table order and inactive-slot semantics.
+4. Explosion animation/counter timing and color writes.
+5. Arena coordinate mapping from original world units to Swift renderer pixels.

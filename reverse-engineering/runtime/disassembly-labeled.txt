@@ -1,0 +1,632 @@
+runtime bootstrap @ 0x00c4e838
+  00c4e838: movem.l  d0/a0, -(a7)
+  00c4e83c: clr.l    $c503c0.l
+  00c4e842: suba.l   a1, a1
+  00c4e844: movea.l  $4.w, a6
+  00c4e848: jsr      -$126(a6)
+  00c4e84c: movea.l  d0, a4
+  00c4e84e: tst.l    $ac(a4)
+  00c4e852: bne.w    $c4e874
+  00c4e856: lea.l    $5c(a4), a0
+  00c4e85a: movea.l  $4.w, a6
+  00c4e85e: jsr      -$180(a6)
+  00c4e862: lea.l    $5c(a4), a0
+  00c4e866: movea.l  $4.w, a6
+  00c4e86a: jsr      -$174(a6)
+  00c4e86e: move.l   d0, $c503c0.l
+  00c4e874: movem.l  (a7)+, d0/a0
+  00c4e878: bsr.b    $c4e8c8
+  00c4e87a: move.l   d0, -(a7)
+  00c4e87c: tst.l    $c503c0.l
+  00c4e882: beq.b    $c4e89a
+  00c4e884: movea.l  $4.w, a6
+  00c4e888: jsr      -$84(a6)
+  00c4e88c: movea.l  $c503c0.l, a1
+  00c4e892: movea.l  $4.w, a6
+  00c4e896: jsr      -$17a(a6)
+  00c4e89a: move.l   (a7)+, d0
+  00c4e89c: rts      
+  00c4e89e: movea.l  (a6), a2
+
+setup/menu loop @ 0x00c4eff0
+  00c4eff0: lea.l    $3df4.l, a1
+  00c4eff6: lea.l    $3e3c.l, a2
+  00c4effc: lea.l    $3e84.l, a3
+  00c4f002: lea.l    $3ecc.l, a4
+  00c4f008: move.l   #$0, (a1)+
+  00c4f00e: move.l   #$0, (a2)+
+  00c4f014: move.l   #$0, (a3)+
+  00c4f01a: move.l   #$0, (a4)+
+  00c4f020: lea.l    $3f14.l, a0
+  00c4f026: moveq    #$f, d0
+  00c4f028: move.l   (a0)+, d1
+  00c4f02a: move.l   d1, (a1)+
+  00c4f02c: move.l   d1, (a2)+
+  00c4f02e: move.l   d1, (a3)+
+  00c4f030: move.l   d1, (a4)+
+  00c4f032: dbra     d0, $c4f028
+  00c4f036: bsr.w    $c4ebc6
+  00c4f03a: bsr.w    $c4edc6
+  00c4f03e: lea.l    $dff000.l, a0
+  00c4f044: move.w   #$ff0, $182(a0)
+  00c4f04a: move.w   #$0, $184(a0)
+  00c4f050: move.w   #$f90, $186(a0)
+  00c4f056: move.l   #$6a567a01, $3df4.l
+  00c4f060: move.l   #$7c568c01, $3e3c.l
+  00c4f06a: move.l   #$8e569e01, $3e84.l
+  00c4f074: move.l   #$a056b001, $3ecc.l
+  00c4f07e: move.w   #$30, d0
+  00c4f082: move.w   #$3, d1
+  00c4f086: move.b   #$5, d2
+  00c4f08a: move.w   #$0, d3
+  00c4f08e: move.w   #$f, d4
+  00c4f092: move.w   #$35, d5
+  00c4f096: lea.l    $4cb4.l, a1
+  00c4f09c: bsr.w    $c4ee46
+  00c4f0a0: lea.l    $c5014b(pc), a4
+  00c4f0a4: move.w   #$20, d0
+  00c4f0a8: move.w   #$88, d1
+  00c4f0ac: move.b   #$4, $c5070a.l
+  00c4f0b4: bsr.w    $c4ecd0
+  00c4f0b8: lea.l    $c5015d(pc), a4
+  00c4f0bc: move.w   #$38, d0
+  00c4f0c0: move.w   #$9a, d1
+  00c4f0c4: move.b   #$4, $c5070a.l
+  00c4f0cc: bsr.w    $c4ecd0
+  00c4f0d0: lea.l    $c5016c(pc), a4
+  00c4f0d4: move.w   #$8, d0
+  00c4f0d8: move.w   #$ae, d1
+  00c4f0dc: move.b   #$1, $c5070a.l
+  00c4f0e4: bsr.w    $c4ecd0
+  00c4f0e8: lea.l    $c50181(pc), a4
+  00c4f0ec: move.w   #$28, d0
+  00c4f0f0: move.w   #$c0, d1
+  00c4f0f4: move.b   #$1, $c5070a.l
+  00c4f0fc: bsr.w    $c4ecd0
+  00c4f100: move.w   #$3, $c50706.l
+  00c4f108: bsr.w    $c4f234
+  00c4f10c: subi.w   #$1, $c50706.l
+  00c4f114: bcc.w    $c4f108
+  00c4f118: andi.b   #$f0, $c5070e.l
+  00c4f120: tst.b    $c50643.l
+  00c4f126: bne.w    $c4f214
+  00c4f12a: tst.b    $c5064e.l
+  00c4f130: beq.w    $c4f158
+  00c4f134: btst.b   #$0, $c5070e.l
+  00c4f13c: bne.w    $c4f160
+  00c4f140: move.w   #$0, $c50706.l
+  00c4f148: bsr.w    $c4f216
+  00c4f14c: bset.b   #$0, $aaaaaaaa.l
+
+slot assignment update @ 0x00c4f216
+  00c4f216: bsr.w    $c4f2ae
+  00c4f21a: lea.l    $c503e8.l, a0
+  00c4f220: addi.l   #$8, (a0, d7.w)
+  00c4f228: bra.w    $c4f234
+  00c4f22c: move.l   #$c50262, (a0, d7.w)
+  00c4f234: bsr.w    $c4f2ae
+  00c4f238: lea.l    $c503e8.l, a0
+  00c4f23e: movea.l  (a0, d7.w), a1
+  00c4f242: movea.l  (a1)+, a4
+  00c4f244: movea.l  (a1)+, a2
+  00c4f246: cmpa.l   #$0, a2
+  00c4f24c: beq.w    $c4f22c
+  00c4f250: lea.l    $c50500.l, a0
+  00c4f256: move.w   $c50706.l, d7
+  00c4f25c: mulu.w   #$30, d7
+  00c4f260: move.l   a2, (a0, d7.w)
+  00c4f264: move.w   $c50706.l, d1
+  00c4f26a: mulu.w   #$12, d1
+  00c4f26e: addi.w   #$3e, d1
+  00c4f272: move.w   d1, $c50708.l
+  00c4f278: bsr.w    $c4ed88
+  00c4f27c: move.w   #$50, d0
+  00c4f280: move.w   $c50708.l, d1
+  00c4f286: move.b   #$5, $c5070a.l
+  00c4f28e: bsr.w    $c4ecd0
+  00c4f292: move.w   #$0, d0
+
+gameplay loop @ 0x00c4f2b8
+  00c4f2b8: bsr.w    $c4edc6
+  00c4f2bc: lea.l    $dff000.l, a0
+  00c4f2c2: move.w   #$fff, $182(a0)
+  00c4f2c8: move.w   #$eee, $184(a0)
+  00c4f2ce: move.w   #$ddd, $186(a0)
+  00c4f2d4: move.w   #$150, d0
+  00c4f2d8: bsr.w    $c4ee26
+  00c4f2dc: move.w   d1, $c504fa.l
+  00c4f2e2: move.b   #$40, $c50710.l
+  00c4f2ea: bsr.w    $c4f7bc
+  00c4f2ee: move.l   #$c505be, $c50510.l
+  00c4f2f8: move.l   #$c505c6, $c50514.l
+  00c4f302: move.l   #$c505ce, $c50540.l
+  00c4f30c: move.l   #$c505d6, $c50544.l
+  00c4f316: move.l   #$c505de, $c50570.l
+  00c4f320: move.l   #$c505e6, $c50574.l
+  00c4f32a: move.l   #$c505ee, $c505a0.l
+  00c4f334: move.l   #$c505f6, $c505a4.l
+  00c4f33e: lea.l    $c50500.l, a0
+  00c4f344: bsr.w    $c4f4b4
+  00c4f348: move.w   #$20, $26(a0)
+  00c4f34e: move.w   #$e22, $18(a0)
+  00c4f354: move.w   #$e00, $1a(a0)
+  00c4f35a: lea.l    $c50530.l, a0
+  00c4f360: bsr.w    $c4f4b4
+  00c4f364: move.w   #$28, $26(a0)
+  00c4f36a: move.w   #$3244, $18(a0)
+  00c4f370: move.w   #$3200, $1a(a0)
+  00c4f376: lea.l    $c50560.l, a0
+  00c4f37c: bsr.w    $c4f4b4
+  00c4f380: move.w   #$30, $26(a0)
+  00c4f386: move.w   #$5488, $18(a0)
+  00c4f38c: move.w   #$5400, $1a(a0)
+  00c4f392: lea.l    $c50590.l, a0
+  00c4f398: bsr.w    $c4f4b4
+  00c4f39c: move.w   #$38, $26(a0)
+  00c4f3a2: move.w   #$6910, $18(a0)
+  00c4f3a8: move.w   #$6800, $1a(a0)
+  00c4f3ae: lea.l    $c505be.l, a0
+  00c4f3b4: move.w   #$7, d7
+  00c4f3b8: move.w   #$0, (a0)
+  00c4f3bc: adda.w   #$8, a0
+  00c4f3c0: dbra     d7, $c4f3b8
+  00c4f3c4: lea.l    $dff000.l, a0
+  00c4f3ca: move.w   #$410, $98(a0)
+  00c4f3d0: move.w   $e(a0), d0
+  00c4f3d4: move.w   #$0, $aaaaaaaa.l
+
+game over/winner messaging @ 0x00c4f4ea
+  00c4f4ea: bsr.w    $c4edc6
+  00c4f4ee: lea.l    $dff000.l, a0
+  00c4f4f4: move.w   #$ff0, $182(a0)
+  00c4f4fa: move.w   #$fff, $184(a0)
+  00c4f500: move.w   #$ff, $186(a0)
+  00c4f506: moveq    #$31, d0
+  00c4f508: lea.l    $c50500.l, a0
+  00c4f50e: cmpi.l   #$c4fbea, $4(a0)
+  00c4f516: bne.w    $c4f574
+  00c4f51a: moveq    #$32, d0
+  00c4f51c: lea.l    $c50530.l, a0
+  00c4f522: cmpi.l   #$c4fbea, $4(a0)
+  00c4f52a: bne.w    $c4f574
+  00c4f52e: moveq    #$33, d0
+  00c4f530: lea.l    $c50560.l, a0
+  00c4f536: cmpi.l   #$c4fbea, $4(a0)
+  00c4f53e: bne.w    $c4f574
+  00c4f542: moveq    #$34, d0
+  00c4f544: lea.l    $c50590.l, a0
+  00c4f54a: cmpi.l   #$c4fbea, $4(a0)
+  00c4f552: bne.w    $c4f574
+  00c4f556: lea.l    $c50256.l, a4
+  00c4f55c: move.w   #$50, d0
+  00c4f560: move.w   #$55, d1
+  00c4f564: move.b   #$5, $c5070a.l
+  00c4f56c: bsr.w    $c4ecd0
+  00c4f570: bra.w    $c4f5e0
+  00c4f574: move.b   d0, $c50706.l
+  00c4f57a: movea.l  $8(a0), a1
+  00c4f57e: move.w   #$0, $12(a1)
+  00c4f584: lea.l    $d488.l, a2
+  00c4f58a: move.w   #$4, d0
+  00c4f58e: move.w   #$1, d1
+  00c4f592: move.w   #$28f8, d2
+  00c4f596: move.w   #$17d, d3
+  00c4f59a: move.w   #$3f, d4
+  00c4f59e: bsr.w    $c4feda
+  00c4f5a2: move.b   $c50706.l, $c50246.l
+  00c4f5ac: lea.l    $c5023f.l, a4
+  00c4f5b2: move.w   #$68, d0
+  00c4f5b6: move.w   #$4c, d1
+  00c4f5ba: move.b   #$5, $c5070a.l
+  00c4f5c2: bsr.w    $c4ecd0
+  00c4f5c6: lea.l    $c50248.l, a4
+  00c4f5cc: move.w   #$40, d0
+  00c4f5d0: move.w   #$5e, d1
+  00c4f5d4: move.b   #$5, $c5070a.l
+  00c4f5dc: bsr.w    $c4ecd0
+  00c4f5e0: lea.l    $c50235.l, a4
+  00c4f5e6: move.w   #$60, d0
+
+pause wait loop @ 0x00c4f862
+  00c4f862: move.w   #$f0, d1
+  00c4f866: bsr.w    $c4ed88
+  00c4f86a: lea.l    $c50228.l, a4
+  00c4f870: move.w   #$48, d0
+  00c4f874: move.w   #$f0, d1
+  00c4f878: move.b   #$1, $c5070a.l
+  00c4f880: bsr.w    $c4ecd0
+  00c4f884: tst.b    $c50617.l
+  00c4f88a: bne.w    $c4f884
+  00c4f88e: tst.b    $c50617.l
+  00c4f894: beq.w    $c4f88e
+  00c4f898: tst.b    $c50617.l
+  00c4f89e: bne.w    $c4f898
+  00c4f8a2: move.w   #$f0, d1
+  00c4f8a6: bsr.w    $c4ed88
+  00c4f8aa: bsr.w    $c4f7f2
+  00c4f8ae: rts      
+  00c4f8b0: move.b   $28(a0), d0
+  00c4f8b4: moveq    #$0, d1
+  00c4f8b6: addq.w   #$1, d1
+  00c4f8b8: sbcd.b   d1, d0
+  00c4f8ba: move.b   d0, $28(a0)
+  00c4f8be: bsr.w    $c4f7f2
+
+plane init/respawn setup @ 0x00c4f8d0
+  00c4f8d0: move.w   #$8600, $1e(a0)
+  00c4f8d6: move.b   #$0, $2c(a0)
+  00c4f8dc: move.l   #$c4f994, $4(a0)
+  00c4f8e4: move.w   $1a(a0), d0
+  00c4f8e8: not.w    d0
+  00c4f8ea: move.w   d0, -$2(a0)
+  00c4f8ee: movea.l  $8(a0), a1
+  00c4f8f2: move.w   #$0, $12(a1)
+  00c4f8f8: sf.b     $1c(a1)
+  00c4f8fc: lea.l    $c5030a.l, a1
+  00c4f902: lea.l    $dff180.l, a2
+  00c4f908: move.w   $26(a0), d0
+  00c4f90c: move.w   $2(a1, d0.w), $2(a2, d0.w)
+  00c4f912: move.w   $4(a1, d0.w), $4(a2, d0.w)
+  00c4f918: move.w   $6(a1, d0.w), $6(a2, d0.w)
+  00c4f91e: cmpa.l   #$c50530, a0
+  00c4f924: beq.w    $c4f952
+  00c4f928: cmpa.l   #$c50560, a0
+  00c4f92e: beq.w    $c4f968
+  00c4f932: cmpa.l   #$c50590, a0
+  00c4f938: beq.w    $c4f97e
+  00c4f93c: move.w   #$4300, $1c(a0)
+  00c4f942: move.b   #$68, $29(a0)
+  00c4f948: move.l   #$4214, $c(a0)
+  00c4f950: rts      
+  00c4f952: move.w   #$7e80, $1c(a0)
+  00c4f958: move.b   #$8, $29(a0)
+  00c4f95e: move.l   #$3f14, $c(a0)
+  00c4f966: rts      
+  00c4f968: move.w   #$9700, $1c(a0)
+  00c4f96e: move.b   #$68, $29(a0)
+  00c4f974: move.l   #$4214, $c(a0)
+  00c4f97c: rts      
+  00c4f97e: move.w   #$d280, $1c(a0)
+  00c4f984: move.b   #$8, $29(a0)
+  00c4f98a: move.l   #$3f14, $c(a0)
+  00c4f992: rts      
+
+pre-launch gate @ 0x00c4f994
+  00c4f994: tst.b    $2b(a0)
+  00c4f998: beq.w    $c4f9e0
+  00c4f99c: move.l   #$c4f9e2, $4(a0)
+  00c4f9a4: move.w   #$0, $20(a0)
+  00c4f9aa: movea.l  $8(a0), a1
+  00c4f9ae: move.w   #$350, $10(a1)
+  00c4f9b4: move.w   #$3f, $12(a1)
+  00c4f9ba: movea.l  a0, a4
+  00c4f9bc: movea.l  $8(a0), a1
+  00c4f9c0: lea.l    $cfa4.l, a2
+  00c4f9c6: move.w   #$0, d0
+  00c4f9ca: move.w   #$1, d1
+  00c4f9ce: move.w   #$272, d2
+  00c4f9d2: move.w   #$350, d3
+  00c4f9d6: move.w   #$3f, d4
+  00c4f9da: bsr.w    $c4feda
+  00c4f9de: movea.l  a4, a0
+  00c4f9e0: rts      
+
+active flight update @ 0x00c4f9e2
+  00c4f9e2: tst.b    $2a(a0)
+  00c4f9e6: bne.w    $c4fa1a
+  00c4f9ea: addi.w   #$5, $20(a0)
+  00c4f9f0: cmpi.w   #$300, $20(a0)
+  00c4f9f6: bcs.w    $c4fa00
+  00c4f9fa: move.w   #$300, $20(a0)
+  00c4fa00: bsr.w    $c4fc4e
+  00c4fa04: move.w   #$1e, d0
+  00c4fa08: bsr.w    $c4fc74
+  00c4fa0c: beq.w    $c4fa18
+  00c4fa10: move.l   #$c4fb44, $4(a0)
+  00c4fa18: rts      
+  00c4fa1a: move.l   #$c4fa28, $4(a0)
+  00c4fa22: move.w   #$ffff, -$2(a0)
+  00c4fa28: bsr.w    $c4fbf2
+  00c4fa2c: lsr.b    #$4, d0
+  00c4fa2e: lsl.b    #$1, d0
+  00c4fa30: lea.l    $c502f2(pc), a5
+  00c4fa34: move.w   (a5, d0.w), d0
+  00c4fa38: add.w    d0, $20(a0)
+  00c4fa3c: bsr.w    $c4fc94
+  00c4fa40: cmpi.w   #$300, $20(a0)
+  00c4fa46: bcs.w    $c4fa50
+  00c4fa4a: move.w   #$300, $20(a0)
+  00c4fa50: bsr.w    $c4fc4e
+  00c4fa54: move.w   #$7e1e, d0
+  00c4fa58: bsr.w    $c4fc74
+  00c4fa5c: beq.w    $c4fa6a
+  00c4fa60: move.l   #$c4fb44, $4(a0)
+  00c4fa68: rts      
+  00c4fa6a: cmpi.w   #$1600, $1e(a0)
+  00c4fa70: bcs.w    $c4fa80
+  00c4fa74: cmpi.w   #$180, $20(a0)
+  00c4fa7a: bcs.w    $c4fa8e
+  00c4fa7e: rts      
+  00c4fa80: move.w   #$180, $20(a0)
+  00c4fa86: bsr.w    $c4fc22
+  00c4fa8a: clr.w    $24(a0)
+  00c4fa8e: move.l   #$c4fac4, $4(a0)
+  00c4fa96: movea.l  a0, a4
+  00c4fa98: movea.l  $8(a0), a1
+  00c4fa9c: lea.l    $c248.l, a2
+  00c4faa2: move.w   #$1, d0
+  00c4faa6: move.w   #$1, d1
+  00c4faaa: move.w   #$6ae, d2
+  00c4faae: move.w   #$350, d3
+  00c4fab2: move.w   #$3f, d4
+  00c4fab6: bsr.w    $c4feda
+  00c4faba: move.w   #$0, $12(a1)
+  00c4fac0: movea.l  a4, a0
+  00c4fac2: rts      
+
+recovery update @ 0x00c4fac4
+  00c4fac4: bsr.w    $c4fbf2
+  00c4fac8: bsr.w    $c4fc94
+  00c4facc: move.w   $1c(a0), d0
+  00c4fad0: add.w    $22(a0), d0
+  00c4fad4: move.w   d0, $1c(a0)
+  00c4fad8: move.w   $24(a0), d0
+  00c4fadc: addq.w   #$1, d0
+  00c4fade: move.w   d0, $24(a0)
+  00c4fae2: add.w    $1e(a0), d0
+  00c4fae6: move.w   d0, $1e(a0)
+  00c4faea: move.w   #$7e1e, d0
+  00c4faee: bsr.w    $c4fc74
+  00c4faf2: beq.w    $c4fb00
+  00c4faf6: move.l   #$c4fb44, $4(a0)
+  00c4fafe: rts      
+  00c4fb00: move.w   $1e(a0), d0
+  00c4fb04: cmpi.w   #$1600, d0
+  00c4fb08: bcc.w    $c4fb1a
+  00c4fb0c: tst.w    $24(a0)
+  00c4fb10: bpl.w    $c4fb1a
+  00c4fb14: move.w   #$0, $24(a0)
+  00c4fb1a: move.b   $29(a0), d0
+  00c4fb1e: lsr.b    #$4, d0
+  00c4fb20: cmpi.b   #$9, d0
+  00c4fb24: bne.w    $c4fb42
+  00c4fb28: move.w   $24(a0), d0
+  00c4fb2c: asl.w    #$1, d0
+  00c4fb2e: cmpi.w   #$180, d0
+  00c4fb32: bmi.w    $c4fb42
+  00c4fb36: move.w   d0, $20(a0)
+  00c4fb3a: move.l   #$c4fa28, $4(a0)
+  00c4fb42: rts      
+
+crash/respawn cycle @ 0x00c4fb44
+  00c4fb44: movea.l  a0, a4
+  00c4fb46: movea.l  $8(a0), a1
+  00c4fb4a: lea.l    $77a0.l, a2
+  00c4fb50: move.w   #$3, d0
+  00c4fb54: move.w   #$1, d1
+  00c4fb58: move.w   #$1d00, d2
+  00c4fb5c: move.w   #$1a8, d3
+  00c4fb60: move.w   #$3f, d4
+  00c4fb64: bsr.w    $c4feda
+  00c4fb68: move.w   #$0, $12(a1)
+  00c4fb6e: movea.l  a4, a0
+  00c4fb70: move.l   #$4514, $c(a0)
+  00c4fb78: move.b   #$4, $2c(a0)
+  00c4fb7e: move.b   #$7f, $29(a0)
+  00c4fb84: move.w   $26(a0), d0
+  00c4fb88: lea.l    $dff180.l, a1
+  00c4fb8e: move.w   #$0, $2(a1, d0.w)
+  00c4fb94: move.w   #$fe0, $4(a1, d0.w)
+  00c4fb9a: move.w   #$f10, $6(a1, d0.w)
+  00c4fba0: move.w   $1a(a0), d0
+  00c4fba4: not.w    d0
+  00c4fba6: move.w   d0, -$2(a0)
+  00c4fbaa: move.l   #$c4fbb4, $4(a0)
+  00c4fbb2: rts      
+  00c4fbb4: subi.b   #$8, $29(a0)
+  00c4fbba: bpl.w    $c4fbe8
+  00c4fbbe: move.b   #$7f, $29(a0)
+  00c4fbc4: subq.b   #$1, $2c(a0)
+  00c4fbc8: bpl.w    $c4fbe8
+  00c4fbcc: move.l   #$c4f8d0, $4(a0)
+  00c4fbd4: bsr.w    $c4f8b0
+  00c4fbd8: tst.b    $28(a0)
+  00c4fbdc: bne.w    $c4fbe8
+  00c4fbe0: move.l   #$aaaaaaaa, -$5556(a0)
+
+angle update @ 0x00c4fbf2
+  00c4fbf2: moveq    #$0, d0
+  00c4fbf4: move.b   $29(a0), d0
+  00c4fbf8: add.b    $2a(a0), d0
+  00c4fbfc: move.b   d0, d1
+  00c4fbfe: lsr.b    #$4, d1
+  00c4fc00: cmpi.b   #$f, d1
+  00c4fc04: bne.w    $c4fc10
+  00c4fc08: subi.b   #$40, d0
+  00c4fc0c: bra.w    $c4fc1c
+  00c4fc10: cmpi.b   #$c, d1
+  00c4fc14: bne.w    $c4fc1c
+  00c4fc18: addi.b   #$40, d0
+  00c4fc1c: move.b   d0, $29(a0)
+  00c4fc20: rts      
+
+velocity from speed+heading @ 0x00c4fc22
+  00c4fc22: move.w   $20(a0), d0
+  00c4fc26: move.w   d0, d1
+  00c4fc28: moveq    #$0, d7
+  00c4fc2a: move.b   $29(a0), d7
+  00c4fc2e: lsr.b    #$4, d7
+  00c4fc30: lsl.b    #$2, d7
+  00c4fc32: lea.l    $c502c2(pc), a1
+  00c4fc36: move.l   (a1, d7.w), d2
+  00c4fc3a: muls.w   d2, d1
+  00c4fc3c: swap     d2
+  00c4fc3e: muls.w   d2, d0
+  00c4fc40: asr.w    #$4, d0
+  00c4fc42: asr.w    #$4, d1
+  00c4fc44: move.w   d0, $22(a0)
+  00c4fc48: move.w   d1, $24(a0)
+  00c4fc4c: rts      
+
+position integration @ 0x00c4fc4e
+  00c4fc4e: bsr.w    $c4fc22
+  00c4fc52: add.w    d0, $1c(a0)
+  00c4fc56: add.w    d1, $1e(a0)
+  00c4fc5a: movea.l  $8(a0), a1
+  00c4fc5e: move.w   $20(a0), d0
+  00c4fc62: lsr.w    #$1, d0
+  00c4fc64: move.w   #$27c, d3
+  00c4fc68: sub.w    d0, d3
+  00c4fc6a: move.w   #$3f, d4
+  00c4fc6e: bsr.w    $c4ff86
+  00c4fc72: rts      
+
+collision/ground gate @ 0x00c4fc74
+  00c4fc74: and.w    $c504fc.l, d0
+  00c4fc7a: and.w    $18(a0), d0
+  00c4fc7e: bne.w    $c4fc90
+  00c4fc82: cmpi.w   #$8600, $1e(a0)
+  00c4fc88: bhi.w    $c4fc90
+  00c4fc8c: moveq    #$0, d0
+  00c4fc8e: rts      
+  00c4fc90: moveq    #$ff, d0
+  00c4fc92: rts      
+
+shot spawn @ 0x00c4fc94
+  00c4fc94: tst.b    $2c(a0)
+  00c4fc98: beq.w    $c4fca2
+  00c4fc9c: subq.b   #$1, $2c(a0)
+  00c4fca0: rts      
+  00c4fca2: tst.b    $2b(a0)
+  00c4fca6: beq.w    $c4fd52
+  00c4fcaa: lea.l    $10(a0), a2
+  00c4fcae: movea.l  (a2)+, a1
+  00c4fcb0: tst.w    $0(a1)
+  00c4fcb4: beq.w    $c4fcc2
+  00c4fcb8: movea.l  (a2)+, a1
+  00c4fcba: tst.w    $0(a1)
+  00c4fcbe: bne.w    $c4fd52
+  00c4fcc2: move.b   #$20, $2c(a0)
+  00c4fcc8: move.w   #$400, d0
+  00c4fccc: move.w   d0, d1
+  00c4fcce: move.w   #$c0, d4
+  00c4fcd2: move.w   #$c0, d5
+  00c4fcd6: moveq    #$0, d7
+  00c4fcd8: move.b   $29(a0), d7
+  00c4fcdc: lsr.b    #$4, d7
+  00c4fcde: lsl.b    #$2, d7
+  00c4fce0: lea.l    $c502c2(pc), a3
+  00c4fce4: move.l   (a3, d7.w), d2
+  00c4fce8: muls.w   d2, d1
+  00c4fcea: muls.w   d2, d5
+  00c4fcec: swap     d2
+  00c4fcee: muls.w   d2, d0
+  00c4fcf0: muls.w   d2, d4
+  00c4fcf2: asr.w    #$4, d0
+  00c4fcf4: asr.w    #$4, d1
+  00c4fcf6: move.w   d0, $4(a1)
+  00c4fcfa: move.w   d1, $6(a1)
+  00c4fcfe: move.w   $1c(a0), d0
+  00c4fd02: subi.w   #$3700, d0
+  00c4fd06: add.w    d4, d0
+  00c4fd08: move.w   d0, $0(a1)
+  00c4fd0c: tst.w    d0
+  00c4fd0e: beq.w    $c4fd52
+  00c4fd12: move.w   $1e(a0), d1
+  00c4fd16: subi.w   #$1200, d1
+  00c4fd1a: add.w    d5, d1
+  00c4fd1c: move.w   d1, $2(a1)
+  00c4fd20: cmpi.w   #$6f80, d1
+  00c4fd24: bcc.w    $c4fd54
+  00c4fd28: bsr.w    $c4f772
+  00c4fd2c: movea.l  a0, a4
+  00c4fd2e: movea.l  $8(a0), a1
+  00c4fd32: lea.l    $b1a0.l, a2
+  00c4fd38: move.w   #$2, d0
+  00c4fd3c: move.w   #$1, d1
+  00c4fd40: move.w   #$854, d2
+  00c4fd44: move.w   #$1a8, d3
+  00c4fd48: move.w   #$3f, d4
+  00c4fd4c: bsr.w    $c4feda
+  00c4fd50: movea.l  a4, a0
+  00c4fd52: rts      
+
+control handlers @ 0x00c4fd5c
+  00c4fd5c: move.b   #$0, $2b(a0)
+  00c4fd62: move.b   #$0, $2a(a0)
+  00c4fd68: rts      
+  00c4fd6a: lea.l    $dff000.l, a1
+  00c4fd70: btst.b   #$7, $bfe001.l
+  00c4fd78: seq.b    $2b(a0)
+  00c4fd7c: move.w   $c(a1), d0
+  00c4fd80: bra.w    $c4fd9a
+  00c4fd84: lea.l    $dff000.l, a1
+  00c4fd8a: btst.b   #$6, $bfe001.l
+  00c4fd92: seq.b    $2b(a0)
+  00c4fd96: move.w   $a(a1), d0
+  00c4fd9a: btst.b   #$9, d0
+  00c4fd9e: bne.w    $c4fdb2
+  00c4fda2: btst.b   #$1, d0
+  00c4fda6: bne.w    $c4fdba
+  00c4fdaa: move.b   #$0, $2a(a0)
+  00c4fdb0: rts      
+  00c4fdb2: move.b   #$fc, $2a(a0)
+  00c4fdb8: rts      
+  00c4fdba: move.b   #$4, $2a(a0)
+  00c4fdc0: rts      
+  00c4fdc2: move.b   $c5065e.l, $2b(a0)
+  00c4fdca: tst.b    $c5062f.l
+  00c4fdd0: bne.w    $c4fdb2
+  00c4fdd4: tst.b    $c50630.l
+  00c4fdda: bne.w    $c4fdba
+  00c4fdde: move.b   #$0, $2a(a0)
+  00c4fde4: rts      
+  00c4fde6: move.b   $c5064a.l, $2b(a0)
+  00c4fdee: tst.b    $c5064d.l
+  00c4fdf4: bne.w    $c4fdb2
+  00c4fdf8: tst.b    $c5064c.l
+  00c4fdfe: bne.w    $c4fdba
+  00c4fe02: move.b   #$0, $2a(a0)
+  00c4fe08: rts      
+  00c4fe0a: btst.b   #$0, $bfd000.l
+  00c4fe12: seq.b    $2b(a0)
+  00c4fe16: move.b   $bfe101.l, d0
+  00c4fe1c: lsr.b    #$4, d0
+  00c4fe1e: bra.w    $c4fe34
+  00c4fe22: btst.b   #$2, $bfd000.l
+  00c4fe2a: seq.b    -$5556(a0)
+
+descriptor commit @ 0x00c4ff2a
+  00c4ff2a: lea.l    $c5067e.l, a1
+  00c4ff30: lea.l    $dff000.l, a0
+  00c4ff36: move.w   #$8000, d1
+  00c4ff3a: move.w   #$8000, d2
+  00c4ff3e: moveq    #$3, d0
+  00c4ff40: tst.b    $1d(a1)
+  00c4ff44: beq.w    $c4ff74
+  00c4ff48: move.w   $8(a1), d3
+  00c4ff4c: lea.l    (a0, d3.w), a2
+  00c4ff50: move.w   $c(a1), $6(a2)
+  00c4ff56: move.w   $e(a1), $8(a2)
+  00c4ff5c: move.l   $0(a1), $0(a2)
+  00c4ff62: move.w   $a(a1), $4(a2)
+  00c4ff68: or.w     $1a(a1), d1
+  00c4ff6c: or.w     $18(a1), d2
+  00c4ff70: sf.b     $1d(a1)
+  00c4ff74: adda.w   #$1e, a1
+  00c4ff78: dbra     d0, $c4ff40
+  00c4ff7c: move.w   d1, $96(a0)
+  00c4ff80: move.w   d2, $9a(a0)
+  00c4ff84: rts      
+  00c4ff86: move.w   d3, $10(a1)
+  00c4ff8a: move.w   d4, $12(a1)
+  00c4ff8e: tst.b    $1c(a1)
+  00c4ff92: beq.w    $c4ff28
+  00c4ff96: lea.l    $dff000.l, a3
+  00c4ff9c: adda.w   $8(a1), a3
+  00c4ffa0: move.w   d3, $6(a3)
+  00c4ffa4: move.w   d4, $8(a3)
+  00c4ffa8: rts      
+  00c4ffaa: lea.l    $dff000.l, a0
+  00c4ffb0: move.w   $1a(a1), $96(a0)
+  00c4ffb6: move.w   $18(a1), -$5556(a0)

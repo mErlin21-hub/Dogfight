@@ -59,6 +59,7 @@
 - The readme is already enough to anchor the first prototype: 50 fps cadence, runway takeoff opening, stall-on-low-speed, and 4-player free-for-all.
 - The binary hides the game assets in compressed form, and the first-stage unpacked payload still appears to be a resource blob rather than runnable code.
 - The next useful reverse-engineering step would be either matching the unpacker to a known Amiga depacker family or mining the decoded blob for subresources if we need more authenticity.
+- The useful runtime memory carve is now preserved in `reverse-engineering/runtime/dogfight-runtime-region.bin`, with repeatable disassembly via `tools/disassemble_runtime.py` and notes in `reverse-engineering/runtime-disassembly-notes.md`.
 
 ## Extracted flight model constants
 
