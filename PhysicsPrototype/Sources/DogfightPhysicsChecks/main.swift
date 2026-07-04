@@ -9,6 +9,7 @@ func check(_ condition: @autoclosure () -> Bool, _ message: String) {
 
 func runChecks() {
     let physicsModel = FlightModel()
+    let originalModel = FlightModelOriginal()
 
     let gravityStart = FlightState(position: Vector2(x: 300, y: 500), velocity: Vector2(x: 0, y: 0), angle: 0)
     let gravityStep = physicsModel.step(state: gravityStart, input: FlightInput(), deltaTime: 1.0 / 60.0)
@@ -25,6 +26,68 @@ func runChecks() {
     let diveStart = FlightState(position: Vector2(x: 300, y: 700), velocity: Vector2(x: 180, y: -40), angle: -0.5)
     let diveStep = physicsModel.step(state: diveStart, input: FlightInput(), deltaTime: 1.0 / 60.0)
     check(diveStep.state.speed > diveStart.speed, "descending flight should gain speed")
+
+    var originalState = FlightOriginalState(x: 0x4300, y: 0x8600, mode: .runway)
+    let originalIdleRunway = originalModel.step(state: originalState, input: FlightOriginalInput(), environmentCollisionMask: 0)
+    check(originalIdleRunway.state.speed == 0, "original model should not accelerate on runway without fire")
+
+    let originalFireRunway = originalModel.step(
+        state: originalIdleRunway.state,
+        input: FlightOriginalInput(thrustPressed: true),
+        environmentCollisionMask: 0
+    )
+    check(originalFireRunway.state.speed == 0x0005, "original model should add +0x0005 speed per runway fire tick")
+
+    originalState = originalFireRunway.state
+    for _ in 0..<80 {
+        originalState = originalModel.step(
+            state: originalState,
+            input: FlightOriginalInput(thrustPressed: true),
+            environmentCollisionMask: 0
+        ).state
+    }
+    check(originalState.speed >= 0x0180, "original model should reach takeoff threshold after sustained runway fire")
+    let originalTakeoff = originalModel.step(
+        state: originalState,
+        input: FlightOriginalInput(turnControl: 4, thrustPressed: true),
+        environmentCollisionMask: 0
+    )
+    check(originalTakeoff.state.mode == .flight || originalTakeoff.state.mode == .recovery, "original model should leave runway after threshold speed plus turn")
+
+    var runwayModel = CombatModel(seed: 0x777)
+    runwayModel.flightModel.config.groundAltitude = 90
+    runwayModel.config.runwayAcceleration = 170
+    runwayModel.config.runwayTakeoffSpeed = 145
+    var runwayState = CombatState(planes: [
+        CombatPlaneState(
+            playerID: 0,
+            flight: FlightState(position: Vector2(x: 120, y: 90), velocity: .zero, angle: 0),
+            phase: .runway
+        )
+    ])
+    let runwayFireStep = runwayModel.step(
+        state: runwayState,
+        inputs: [0: CombatInput(flight: FlightInput(firePressed: true), fire: true)],
+        deltaTime: 1.0 / 50.0
+    )
+    check(runwayFireStep.bulletsFired == 0, "runway fire should accelerate instead of shooting")
+    check(runwayFireStep.state.planes[0].flight.velocity.x > 0, "runway fire should accelerate the plane")
+
+    runwayState = runwayFireStep.state
+    var takeoffPhase = runwayState.planes[0].phase
+    for _ in 0..<60 {
+        let step = runwayModel.step(
+            state: runwayState,
+            inputs: [0: CombatInput(flight: FlightInput(turn: 1, thrusting: false, firePressed: true), fire: true)],
+            deltaTime: 1.0 / 50.0
+        )
+        runwayState = step.state
+        takeoffPhase = runwayState.planes[0].phase
+        if takeoffPhase == .flying {
+            break
+        }
+    }
+    check(takeoffPhase == .flying, "runway plane should transition to flying after enough speed and rotation")
 
     var combatModel = CombatModel(seed: 0x1234)
     combatModel.flightModel.config.gravity = 0

@@ -60,6 +60,18 @@
 - The binary hides the game assets in compressed form, and the first-stage unpacked payload still appears to be a resource blob rather than runnable code.
 - The next useful reverse-engineering step would be either matching the unpacker to a known Amiga depacker family or mining the decoded blob for subresources if we need more authenticity.
 
+## Extracted flight model constants
+
+- A previous decompilation branch preserved an original-derived `FlightModelOriginal` reference model; it is now imported into the prototype.
+- Original world coordinates map approximately from X `0x3700...0xA780` to the 1920-wide arena and Y `0x1200...0x8600` to altitude `990...90`.
+- Heading is a byte interpreted as 12 coarse direction buckets with 16 substeps per bucket.
+- Turn controls normalize to `-4`, `0`, or `+4` per tick.
+- Runway fire acceleration is `speed += 0x0005` per 50 Hz tick, capped at `0x0300`.
+- Takeoff requires turn input after `speed >= 0x0180`.
+- Flight velocity comes from a 12-entry signed vector table: `(-8,0), (-7,-4), (-4,-7), (0,-8), (4,-7), (7,-4), (8,0), (7,4), (4,7), (0,8), (-4,7), (-7,4)`.
+- Flight speed changes by heading bucket using `[0, 0, -1, -3, -1, 0, 0, 0, 1, 3, 1, 0]`, which is why climb/dive feel discrete and very unlike the earlier continuous lift/drag prototype.
+- Recovery entry is triggered around `y < 0x1600 && speed < 0x0180`; recovery exits when the plane is pointing straight down enough for heading bucket `9` and `vy * 2 >= 0x0180`.
+
 ## Live FS-UAE observations
 
 - FS-UAE 3.2.35 works as the repeatable emulator path. Use `dogfight-fsuae-observation.fs-uae` to launch the ADF with an A500/PAL profile.

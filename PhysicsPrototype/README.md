@@ -12,7 +12,9 @@ This Swift package holds the first playable physics slice for the Dogfight Arena
 - stall recovery when the nose points down and speed returns
 - screen wraparound
 - bullets, kills, and respawns
-- local match loop with player seats, kill limit, and time limit
+- local match loop with player seats, 10-life elimination, kill limit, and time limit
+- original-style runway phase where fire accelerates before takeoff
+- setup/start parity controls in the Mac shell
 
 ## Run
 
@@ -24,6 +26,10 @@ swift run DogfightMacShell
 
 ## Controls
 
-- `A` / `D` or left / right arrows to turn
-- `W` or up arrow to thrust
-- `Space` to fire
+- `F1`-`F4` toggle player slots before start.
+- `F5` starts the match.
+- `P` pauses and `Q` quits.
+- P1: `A` / `D` rotate, `W` thrust, `Space` fire / runway acceleration.
+- P2: left / right arrows rotate, up arrow thrust, Return fire / runway acceleration.
+- P3: `J` / `L` rotate, `I` thrust, `U` fire / runway acceleration.
+- P4: `F` / `H` rotate, `T` thrust, `Y` fire / runway acceleration.

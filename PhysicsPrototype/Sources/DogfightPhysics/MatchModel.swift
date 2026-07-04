@@ -86,6 +86,8 @@ public struct MatchModel: Sendable {
         if next.phase == .waiting {
             next.timeRemaining = config.timeLimit
             if readyActiveSeats.count >= config.minPlayersToStart {
+                let activePlayerIDs = Set(activeSeats.map(\.playerID))
+                next.combat = prepareCombatForStart(next.combat, activePlayerIDs: activePlayerIDs)
                 next.phase = .running
                 started = true
             } else {
@@ -137,6 +139,38 @@ public struct MatchModel: Sendable {
             started: started,
             finished: finished
         )
+    }
+
+    private func prepareCombatForStart(_ combat: CombatState, activePlayerIDs: Set<Int>) -> CombatState {
+        var prepared = combat
+        for index in prepared.planes.indices {
+            if activePlayerIDs.contains(prepared.planes[index].playerID) {
+                if !prepared.planes[index].isAlive && prepared.planes[index].livesRemaining == 0 {
+                    prepared.planes[index].phase = .eliminated
+                    prepared.planes[index].respawnTimer = 0
+                    continue
+                }
+                prepared.planes[index].isAlive = true
+                if prepared.planes[index].phase == .dead || prepared.planes[index].phase == .eliminated {
+                    prepared.planes[index].phase = .runway
+                }
+                prepared.planes[index].livesRemaining = combatModel.config.startingLives
+                prepared.planes[index].respawnTimer = 0
+                prepared.planes[index].fireCooldown = 0
+                if prepared.planes[index].phase == .runway {
+                    prepared.planes[index].flight.velocity = .zero
+                    prepared.planes[index].flight.angularVelocity = 0
+                    prepared.planes[index].flight.isStalled = false
+                }
+            } else {
+                prepared.planes[index].isAlive = false
+                prepared.planes[index].phase = .eliminated
+                prepared.planes[index].livesRemaining = 0
+                prepared.planes[index].respawnTimer = 0
+            }
+        }
+        prepared.bullets = []
+        return prepared
     }
 
     private func winnerByLives(in combat: CombatState, activePlayerIDs: Set<Int>) -> Int? {

@@ -13,6 +13,7 @@ private enum DogfightKeyCode: UInt16 {
     case j = 38
     case k = 40
     case l = 37
+    case p = 35
     case q = 12
     case r = 15
     case t = 17
@@ -24,6 +25,12 @@ private enum DogfightKeyCode: UInt16 {
     case rightArrow = 124
     case upArrow = 126
     case space = 49
+    case escape = 53
+    case f1 = 122
+    case f2 = 120
+    case f3 = 99
+    case f4 = 118
+    case f5 = 96
 }
 
 private struct PlayerBindings {
@@ -72,6 +79,7 @@ struct DogfightMacShellApp {
     }
 }
 
+@MainActor
 final class DogfightMacShellAppDelegate: NSObject, NSApplicationDelegate {
     private var window: NSWindow?
     private let viewModel = DogfightShellViewModel()
@@ -101,6 +109,7 @@ final class DogfightMacShellAppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+@MainActor
 final class DogfightShellViewModel: ObservableObject {
     @Published var matchState: MatchState
 
@@ -110,6 +119,7 @@ final class DogfightShellViewModel: ObservableObject {
     private var pressedKeys: Set<UInt16>
     private var simulationAccumulator: Double
     private var lastTickTime: Date?
+    private var isPaused: Bool
 
     init() {
         matchModel = MatchModel()
@@ -119,21 +129,31 @@ final class DogfightShellViewModel: ObservableObject {
         matchModel.combatModel.config.respawnDelayLower = 0.7
         matchModel.combatModel.config.respawnDelayUpper = 0.7
         matchModel.config.victoryMode = .livesElimination
+        matchModel.config.minPlayersToStart = 2
         matchModel.config.timeLimit = 180
 
         let seats = [
-            MatchSeat(playerID: 0, displayName: "Blue", isActive: true, isReady: true),
-            MatchSeat(playerID: 1, displayName: "Orange", isActive: true, isReady: true),
-            MatchSeat(playerID: 2, displayName: "Green", isActive: true, isReady: true),
-            MatchSeat(playerID: 3, displayName: "Purple", isActive: true, isReady: true)
+            MatchSeat(playerID: 0, displayName: "Blue", isActive: true, isReady: false),
+            MatchSeat(playerID: 1, displayName: "Orange", isActive: true, isReady: false),
+            MatchSeat(playerID: 2, displayName: "Green", isActive: true, isReady: false),
+            MatchSeat(playerID: 3, displayName: "Purple", isActive: true, isReady: false)
         ]
 
-        let planes = [
-            CombatPlaneState(playerID: 0, flight: FlightState(position: Vector2(x: 120, y: 280), velocity: .zero, angle: 0)),
-            CombatPlaneState(playerID: 1, flight: FlightState(position: Vector2(x: 320, y: 280), velocity: .zero, angle: 0)),
-            CombatPlaneState(playerID: 2, flight: FlightState(position: Vector2(x: 520, y: 280), velocity: .zero, angle: 0)),
-            CombatPlaneState(playerID: 3, flight: FlightState(position: Vector2(x: 720, y: 280), velocity: .zero, angle: .pi))
+        let originalModel = FlightModelOriginal()
+        let originalFlights = [
+            FlightOriginalState(x: 0x3c00, y: 0x8600, heading: 0x60, mode: .runway),
+            FlightOriginalState(x: 0x5000, y: 0x8600, heading: 0x60, mode: .runway),
+            FlightOriginalState(x: 0x6400, y: 0x8600, heading: 0x60, mode: .runway),
+            FlightOriginalState(x: 0xa200, y: 0x8600, heading: 0x00, mode: .runway)
         ]
+        let planes = originalFlights.enumerated().map { index, originalFlight in
+            CombatPlaneState(
+                playerID: index,
+                flight: originalModel.toFlightState(originalFlight),
+                originalFlight: originalFlight,
+                phase: .runway
+            )
+        }
 
         matchState = MatchState(
             seats: seats,
@@ -145,6 +165,7 @@ final class DogfightShellViewModel: ObservableObject {
         pressedKeys = []
         simulationAccumulator = 0
         lastTickTime = nil
+        isPaused = false
     }
 
     func start() {
@@ -152,19 +173,18 @@ final class DogfightShellViewModel: ObservableObject {
         simulationAccumulator = 0
         lastTickTime = Date()
         timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 120.0, repeats: true) { [weak self] _ in
-            self?.tick()
+            Task { @MainActor in
+                self?.tick()
+            }
         }
         RunLoop.main.add(timer!, forMode: .common)
-    }
-
-    deinit {
-        timer?.invalidate()
     }
 
     private func tick() {
         let now = Date()
         let elapsed = now.timeIntervalSince(lastTickTime ?? now)
         lastTickTime = now
+        guard !isPaused else { return }
         simulationAccumulator += min(elapsed, 0.1)
 
         let maxStepsPerTick = 8
@@ -196,6 +216,9 @@ final class DogfightShellViewModel: ObservableObject {
     }
 
     func keyDown(with event: NSEvent) {
+        if handleCommandKey(event.keyCode) {
+            return
+        }
         pressedKeys.insert(event.keyCode)
     }
 
@@ -223,11 +246,51 @@ final class DogfightShellViewModel: ObservableObject {
         return CombatInput(flight: FlightInput(turn: turn, thrusting: thrusting, firePressed: fire), fire: fire)
     }
 
+    private func handleCommandKey(_ keyCode: UInt16) -> Bool {
+        switch keyCode {
+        case DogfightKeyCode.f1.rawValue:
+            toggleSeat(0)
+        case DogfightKeyCode.f2.rawValue:
+            toggleSeat(1)
+        case DogfightKeyCode.f3.rawValue:
+            toggleSeat(2)
+        case DogfightKeyCode.f4.rawValue:
+            toggleSeat(3)
+        case DogfightKeyCode.f5.rawValue:
+            readyActiveSeats()
+        case DogfightKeyCode.p.rawValue:
+            isPaused.toggle()
+        case DogfightKeyCode.q.rawValue:
+            NSApp.terminate(nil)
+        case DogfightKeyCode.escape.rawValue:
+            restart()
+        default:
+            return false
+        }
+        return true
+    }
+
+    private func toggleSeat(_ playerID: Int) {
+        guard matchState.phase == .waiting,
+              let index = matchState.seats.firstIndex(where: { $0.playerID == playerID }) else { return }
+        matchState.seats[index].isActive.toggle()
+        matchState.seats[index].isReady = false
+    }
+
+    private func readyActiveSeats() {
+        guard matchState.phase == .waiting else { return }
+        for index in matchState.seats.indices {
+            matchState.seats[index].isReady = matchState.seats[index].isActive
+        }
+        stepSimulation(deltaTime: 0)
+    }
+
     func restart() {
         let fresh = DogfightShellViewModel()
         matchState = fresh.matchState
         matchModel = fresh.matchModel
         pressedKeys = fresh.pressedKeys
+        isPaused = false
         simulationAccumulator = 0
         lastTickTime = nil
         start()
@@ -242,7 +305,15 @@ final class DogfightShellViewModel: ObservableObject {
     }
 
     func bindingsSummary() -> String {
-        "P1 WASD+Space   P2 Arrows+Return   P3 IJKL+U   P4 TFGH+Y"
+        "F1-F4 toggle slots   F5 start   P pause   Q quit"
+    }
+
+    func seatSummary() -> [MatchSeat] {
+        matchState.seats.sorted { $0.playerID < $1.playerID }
+    }
+
+    func paused() -> Bool {
+        isPaused
     }
 }
 
@@ -263,6 +334,11 @@ struct DogfightShellView: View {
                 .overlay(alignment: .bottomLeading) {
                     footer
                 }
+                .overlay {
+                    if viewModel.matchState.phase == .waiting {
+                        setupPanel
+                    }
+                }
             }
             KeyCaptureView(viewModel: viewModel)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -277,9 +353,9 @@ struct DogfightShellView: View {
     private var header: some View {
         HStack {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Dogfight Arena Prototype")
+                Text("Dogfight Simulator Parity Lab")
                     .font(.system(size: 26, weight: .bold, design: .rounded))
-                Text("Side-view dogfight shell for local same-screen play")
+                Text(viewModel.bindingsSummary())
                     .font(.system(size: 13, weight: .medium, design: .rounded))
                     .foregroundStyle(.secondary)
             }
@@ -297,7 +373,7 @@ struct DogfightShellView: View {
         case .waiting:
             label = "Waiting"
         case .running:
-            label = "Running"
+            label = viewModel.paused() ? "Paused" : "Running"
         case .finished:
             if let winner = state.winnerPlayerID {
                 label = "Winner: P\(winner + 1)"
@@ -314,25 +390,44 @@ struct DogfightShellView: View {
     }
 
     private var footer: some View {
-        HStack(spacing: 12) {
-            let scores = Array(viewModel.scores().sorted(by: { $0.key < $1.key }))
+        GeometryReader { proxy in
             let lives = viewModel.lives()
-            ForEach(scores, id: \.key) { entry in
-                Text("P\(entry.key + 1): \(entry.value) K / \(lives[entry.key] ?? 0) L")
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(Capsule().fill(playerColor(for: entry.key).opacity(0.22)))
+            let width = proxy.size.width
+            ZStack(alignment: .bottomLeading) {
+                ForEach(viewModel.seatSummary(), id: \.playerID) { seat in
+                    Text("\(lives[seat.playerID] ?? 0)")
+                        .font(.system(size: 38, weight: .black, design: .monospaced))
+                        .foregroundStyle(seat.isActive ? .white : .white.opacity(0.28))
+                        .shadow(color: playerColor(for: seat.playerID).opacity(0.8), radius: 5)
+                        .position(x: width * CGFloat(Double(seat.playerID) + 0.5) / 4.0, y: 28)
+                }
             }
-            Spacer()
-            Text(viewModel.bindingsSummary())
-                .font(.system(size: 11, weight: .medium, design: .rounded))
-                .foregroundStyle(.secondary)
-            Text(String(format: "Time %.1f", viewModel.matchState.timeRemaining))
-                .font(.system(size: 13, weight: .semibold, design: .rounded))
-                .foregroundStyle(.secondary)
         }
-        .padding(16)
+        .frame(height: 56)
+        .padding(.bottom, 4)
+    }
+
+    private var setupPanel: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(viewModel.seatSummary(), id: \.playerID) { seat in
+                HStack(spacing: 12) {
+                    Circle()
+                        .fill(playerColor(for: seat.playerID))
+                        .frame(width: 14, height: 14)
+                    Text("F\(seat.playerID + 1)")
+                        .font(.system(size: 18, weight: .bold, design: .monospaced))
+                    Text(seat.isActive ? "Player \(seat.playerID + 1)" : "Out to Lunch")
+                        .font(.system(size: 18, weight: .semibold, design: .rounded))
+                }
+            }
+            Divider().background(Color.white.opacity(0.45))
+            Text("F5 START")
+                .font(.system(size: 22, weight: .black, design: .monospaced))
+        }
+        .padding(18)
+        .background(Color.black.opacity(0.54))
+        .foregroundStyle(.white)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 
     private var shellBackground: some View {
@@ -364,7 +459,9 @@ struct DogfightShellView: View {
         context.fill(Path(CGRect(origin: .zero, size: size)), with: .linearGradient(skyGradient, startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
 
         drawClouds(in: context, size: size)
-        drawTerrain(in: context, size: size, groundY: size.height * 0.78)
+        let groundY = size.height * 0.78
+        drawTerrain(in: context, size: size, groundY: groundY)
+        drawRunwayBays(in: context, size: size, groundY: groundY)
 
         for plane in state.combat.planes {
             guard plane.isAlive else { continue }
@@ -419,6 +516,23 @@ struct DogfightShellView: View {
         for (center, radius) in clouds {
             let cloud = Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius * 0.45, width: radius * 2, height: radius * 0.9))
             context.fill(cloud, with: .color(.white.opacity(0.28)))
+        }
+    }
+
+    private func drawRunwayBays(in context: GraphicsContext, size: CGSize, groundY: CGFloat) {
+        let bayWidth = size.width * 0.12
+        let bayHeight: CGFloat = 34
+        let centers = [0.08, 0.25, 0.42, 0.92].map { size.width * $0 }
+        for center in centers {
+            let rect = CGRect(x: center - bayWidth * 0.5, y: groundY - bayHeight + 3, width: bayWidth, height: bayHeight)
+            var bay = Path()
+            bay.move(to: CGPoint(x: rect.minX, y: rect.maxY))
+            bay.addLine(to: CGPoint(x: rect.minX + rect.width * 0.2, y: rect.minY))
+            bay.addLine(to: CGPoint(x: rect.maxX - rect.width * 0.2, y: rect.minY))
+            bay.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+            bay.closeSubpath()
+            context.fill(bay, with: .color(Color.black.opacity(0.42)))
+            context.stroke(bay, with: .color(Color.white.opacity(0.18)), lineWidth: 1)
         }
     }
 
