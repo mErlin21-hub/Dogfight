@@ -18,6 +18,10 @@ let package = Package(
         .executable(
             name: "DogfightPhysicsChecks",
             targets: ["DogfightPhysicsChecks"]
+        ),
+        .executable(
+            name: "DogfightMacShell",
+            targets: ["DogfightMacShell"]
         )
     ],
     targets: [
@@ -30,6 +34,10 @@ let package = Package(
         ),
         .executableTarget(
             name: "DogfightPhysicsChecks",
+            dependencies: ["DogfightPhysics"]
+        ),
+        .executableTarget(
+            name: "DogfightMacShell",
             dependencies: ["DogfightPhysics"]
         )
     ]

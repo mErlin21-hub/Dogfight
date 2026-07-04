@@ -1,0 +1,348 @@
+import Foundation
+
+public struct CombatInput: Equatable, Sendable {
+    public var flight: FlightInput
+    public var fire: Bool
+
+    public init(flight: FlightInput = FlightInput(), fire: Bool = false) {
+        self.flight = flight
+        self.fire = fire
+    }
+}
+
+public struct CombatConfig: Sendable {
+    public var arenaBounds: Vector2 = Vector2(x: 1920, y: 1080)
+    public var bulletSpeed: Double = 1100
+    public var bulletLifetime: Double = 1.8
+    public var bulletRadius: Double = 6
+    public var planeRadius: Double = 24
+    public var fireCooldown: Double = 0.18
+    public var respawnDelayLower: Double = 2.0
+    public var respawnDelayUpper: Double = 3.0
+    public var safeSpawnDistance: Double = 180
+    public var respawnAttempts: Int = 24
+    public var startingLives: Int = 10
+
+    public init() {}
+}
+
+public struct CombatPlaneState: Equatable, Sendable {
+    public var playerID: Int
+    public var flight: FlightState
+    public var isAlive: Bool
+    public var respawnTimer: Double
+    public var fireCooldown: Double
+    public var score: Int
+    public var livesRemaining: Int
+
+    public init(
+        playerID: Int,
+        flight: FlightState = FlightState(),
+        isAlive: Bool = true,
+        respawnTimer: Double = 0,
+        fireCooldown: Double = 0,
+        score: Int = 0,
+        livesRemaining: Int = 10
+    ) {
+        self.playerID = playerID
+        self.flight = flight
+        self.isAlive = isAlive
+        self.respawnTimer = respawnTimer
+        self.fireCooldown = fireCooldown
+        self.score = score
+        self.livesRemaining = max(0, livesRemaining)
+    }
+
+    public var position: Vector2 {
+        flight.position
+    }
+
+    public var angle: Double {
+        flight.angle
+    }
+}
+
+public struct CombatBullet: Equatable, Sendable {
+    public var ownerID: Int
+    public var position: Vector2
+    public var velocity: Vector2
+    public var age: Double
+    public var isAlive: Bool
+
+    public init(
+        ownerID: Int,
+        position: Vector2,
+        velocity: Vector2,
+        age: Double = 0,
+        isAlive: Bool = true
+    ) {
+        self.ownerID = ownerID
+        self.position = position
+        self.velocity = velocity
+        self.age = age
+        self.isAlive = isAlive
+    }
+}
+
+public struct CombatState: Equatable, Sendable {
+    public var planes: [CombatPlaneState]
+    public var bullets: [CombatBullet]
+
+    public init(planes: [CombatPlaneState], bullets: [CombatBullet] = []) {
+        self.planes = planes
+        self.bullets = bullets
+    }
+}
+
+public struct CombatHit: Equatable, Sendable {
+    public var shooterID: Int
+    public var targetID: Int
+}
+
+public struct CombatRespawn: Equatable, Sendable {
+    public var playerID: Int
+    public var position: Vector2
+}
+
+public struct CombatStepResult: Equatable, Sendable {
+    public var state: CombatState
+    public var hits: [CombatHit]
+    public var respawns: [CombatRespawn]
+    public var bulletsFired: Int
+}
+
+public struct CombatModel: Sendable {
+    public enum FlightBackend: String, Sendable {
+        case modern
+        case originalParity
+    }
+
+    public var flightModel: FlightModel
+    public var originalFlightModel: FlightModelOriginal
+    public var flightBackend: FlightBackend
+    public var config: CombatConfig
+    public var originalCollisionMask: Int
+    private var rngState: UInt64
+    private var originalFlightStates: [Int: FlightOriginalState]
+    private static let runwayFractions: [Double] = [0.08, 0.30, 0.58, 0.83]
+
+    public init(
+        flightModel: FlightModel = FlightModel(),
+        originalFlightModel: FlightModelOriginal = FlightModelOriginal(),
+        flightBackend: FlightBackend = .modern,
+        config: CombatConfig = CombatConfig(),
+        originalCollisionMask: Int = 0,
+        seed: UInt64 = 0xD06F1E7
+    ) {
+        self.flightModel = flightModel
+        self.originalFlightModel = originalFlightModel
+        self.flightBackend = flightBackend
+        self.config = config
+        self.originalCollisionMask = originalCollisionMask
+        self.rngState = seed
+        self.originalFlightStates = [:]
+    }
+
+    public mutating func step(state: CombatState, inputs: [Int: CombatInput], deltaTime: Double) -> CombatStepResult {
+        var next = state
+        let dt = max(0, deltaTime)
+        var hits: [CombatHit] = []
+        var respawns: [CombatRespawn] = []
+        var bulletsFired = 0
+
+        for index in next.planes.indices {
+            var plane = next.planes[index]
+            let input = inputs[plane.playerID] ?? CombatInput()
+
+            if plane.isAlive {
+                switch flightBackend {
+                case .modern:
+                    let stepResult = flightModel.step(state: plane.flight, input: input.flight, deltaTime: dt)
+                    plane.flight = stepResult.state
+                case .originalParity:
+                    let existingOriginal = originalFlightStates[plane.playerID]
+                    let initialMode: FlightOriginalMode = existingOriginal?.mode == .inactive ? .runway : (existingOriginal?.mode ?? .runway)
+                    let originalState = existingOriginal ?? originalFlightModel.fromFlightState(
+                        plane.flight,
+                        mode: initialMode,
+                        livesRemaining: plane.livesRemaining
+                    )
+                    let turnControl = input.flight.turn < 0 ? -4 : (input.flight.turn > 0 ? 4 : 0)
+                    let originalInput = FlightOriginalInput(turnControl: turnControl, thrustPressed: input.fire)
+                    let originalResult = originalFlightModel.step(
+                        state: originalState,
+                        input: originalInput,
+                        environmentCollisionMask: originalCollisionMask
+                    )
+                    originalFlightStates[plane.playerID] = originalResult.state
+                    plane.flight = originalFlightModel.toFlightState(originalResult.state)
+                }
+                plane.flight.position = wrapHorizontal(position: plane.flight.position)
+                plane.fireCooldown = max(0, plane.fireCooldown - dt)
+
+                if input.fire && plane.fireCooldown <= 0 {
+                    let muzzleOffset = plane.flight.facing * (config.planeRadius + 8)
+                    let muzzlePosition = plane.flight.position + muzzleOffset
+                    let bulletVelocity = plane.flight.facing * config.bulletSpeed + plane.flight.velocity * 0.25
+                    next.bullets.append(
+                        CombatBullet(
+                            ownerID: plane.playerID,
+                            position: muzzlePosition,
+                            velocity: bulletVelocity
+                        )
+                    )
+                    plane.fireCooldown = config.fireCooldown
+                    bulletsFired += 1
+                }
+            } else {
+                plane.respawnTimer = max(0, plane.respawnTimer - dt)
+                if plane.respawnTimer == 0 && plane.livesRemaining > 0 {
+                    if flightBackend == .originalParity {
+                        plane.flight = runwaySpawnFlight(for: plane.playerID)
+                    } else {
+                        plane.flight.position = chooseSpawnPosition(avoiding: next.planes)
+                        plane.flight.velocity = .zero
+                        plane.flight.angle = randomAngle()
+                        plane.flight.angularVelocity = 0
+                        plane.flight.isStalled = false
+                    }
+                    plane.isAlive = true
+                    originalFlightStates[plane.playerID] = originalFlightModel.fromFlightState(
+                        plane.flight,
+                        mode: .runway,
+                        livesRemaining: plane.livesRemaining
+                    )
+                    respawns.append(CombatRespawn(playerID: plane.playerID, position: plane.flight.position))
+                }
+            }
+
+            next.planes[index] = plane
+        }
+
+        for index in next.bullets.indices {
+            var bullet = next.bullets[index]
+            guard bullet.isAlive else { continue }
+
+            bullet.age += dt
+            bullet.position = bullet.position + bullet.velocity * dt
+            bullet.position = wrap(position: bullet.position)
+            if bullet.age >= config.bulletLifetime {
+                bullet.isAlive = false
+            }
+            next.bullets[index] = bullet
+        }
+
+        for bulletIndex in next.bullets.indices {
+            guard next.bullets[bulletIndex].isAlive else { continue }
+            let bullet = next.bullets[bulletIndex]
+
+            for planeIndex in next.planes.indices {
+                guard next.planes[planeIndex].isAlive else { continue }
+                let plane = next.planes[planeIndex]
+                guard plane.playerID != bullet.ownerID else { continue }
+
+                let delta = plane.flight.position - bullet.position
+                let hitDistance = config.planeRadius + config.bulletRadius
+                if delta.length <= hitDistance {
+                    next.bullets[bulletIndex].isAlive = false
+                    next.planes[planeIndex].isAlive = false
+                    next.planes[planeIndex].livesRemaining = max(0, next.planes[planeIndex].livesRemaining - 1)
+                    if next.planes[planeIndex].livesRemaining > 0 {
+                        next.planes[planeIndex].respawnTimer = respawnDelay()
+                    } else {
+                        next.planes[planeIndex].respawnTimer = 0
+                    }
+                    next.planes[planeIndex].flight.velocity = .zero
+                    next.planes[planeIndex].flight.angularVelocity = 0
+                    originalFlightStates[plane.playerID]?.mode = .exploding
+                    hits.append(CombatHit(shooterID: bullet.ownerID, targetID: plane.playerID))
+
+                    if let shooterIndex = next.planes.firstIndex(where: { $0.playerID == bullet.ownerID }) {
+                        next.planes[shooterIndex].score += 1
+                    }
+                    break
+                }
+            }
+        }
+
+        next.bullets = next.bullets.filter { $0.isAlive }
+
+        return CombatStepResult(state: next, hits: hits, respawns: respawns, bulletsFired: bulletsFired)
+    }
+
+    private mutating func nextRandom() -> UInt64 {
+        rngState = rngState &* 6364136223846793005 &+ 1
+        return rngState
+    }
+
+    private mutating func randomDouble(_ lowerBound: Double, _ upperBound: Double) -> Double {
+        let raw = Double(nextRandom() >> 11) / Double(1 << 53)
+        return lowerBound + (upperBound - lowerBound) * raw
+    }
+
+    private mutating func randomAngle() -> Double {
+        randomDouble(-Double.pi, Double.pi)
+    }
+
+    private mutating func respawnDelay() -> Double {
+        randomDouble(config.respawnDelayLower, config.respawnDelayUpper)
+    }
+
+    private mutating func chooseSpawnPosition(avoiding planes: [CombatPlaneState]) -> Vector2 {
+        for _ in 0..<max(1, config.respawnAttempts) {
+            let candidate = Vector2(
+                x: randomDouble(config.planeRadius, config.arenaBounds.x - config.planeRadius),
+                y: randomDouble(config.planeRadius, config.arenaBounds.y - config.planeRadius)
+            )
+            if isSafeSpawn(candidate, avoiding: planes) {
+                return candidate
+            }
+        }
+
+        return Vector2(x: config.arenaBounds.x * 0.5, y: config.arenaBounds.y * 0.5)
+    }
+
+    private func isSafeSpawn(_ candidate: Vector2, avoiding planes: [CombatPlaneState]) -> Bool {
+        for plane in planes where plane.isAlive {
+            if (plane.flight.position - candidate).length < config.safeSpawnDistance {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func wrap(position: Vector2) -> Vector2 {
+        var wrapped = position
+        if wrapped.x < 0 {
+            wrapped.x += config.arenaBounds.x
+        } else if wrapped.x > config.arenaBounds.x {
+            wrapped.x -= config.arenaBounds.x
+        }
+
+        if wrapped.y < 0 {
+            wrapped.y += config.arenaBounds.y
+        } else if wrapped.y > config.arenaBounds.y {
+            wrapped.y -= config.arenaBounds.y
+        }
+
+        return wrapped
+    }
+
+    private func wrapHorizontal(position: Vector2) -> Vector2 {
+        var wrapped = position
+        if wrapped.x < 0 {
+            wrapped.x += config.arenaBounds.x
+        } else if wrapped.x > config.arenaBounds.x {
+            wrapped.x -= config.arenaBounds.x
+        }
+        return wrapped
+    }
+
+    public func runwaySpawnFlight(for playerID: Int) -> FlightState {
+        let index = abs(playerID) % Self.runwayFractions.count
+        let x = config.arenaBounds.x * Self.runwayFractions[index]
+        let y = FlightModelOriginal.arenaYMin
+        let angle: Double = index < 2 ? 0 : .pi
+        return FlightState(position: Vector2(x: x, y: y), velocity: .zero, angle: angle)
+    }
+}

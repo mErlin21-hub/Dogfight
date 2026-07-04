@@ -5,6 +5,7 @@ Clean-room remake of the Dogfight-style local multiplayer biplane combat brief.
 ## Current state
 
 - Reference ADF unpacked and mined for tuning clues.
+- Runtime memory dump path now recovered live setup/game code and input mapping anchors (F1-F5/Esc + P/Q paths).
 - First flight physics prototype lives in `PhysicsPrototype/`.
 - Repository commit policy now requires documentation updates and a `VERSION` bump on every commit.
 
@@ -12,4 +13,6 @@ Clean-room remake of the Dogfight-style local multiplayer biplane combat brief.
 
 - `dogfight-remake-brief.md` for the original brief.
 - `dogfight-phase0-findings.md` for Phase 0 reverse-engineering notes.
+- `dogfight-sprint-plan.md` for revised sprint tickets and emulator measurement protocol.
+- `emulator-observation-log.md` for capturing vAmiga runtime measurements.
 - `PhysicsPrototype/README.md` for the physics prototype run instructions.
