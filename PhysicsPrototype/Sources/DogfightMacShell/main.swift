@@ -101,11 +101,16 @@ private let controlBindings: [Int: PlayerBindings] = [
 
 @main
 struct DogfightMacShellApp {
+    @MainActor
+    private static var appDelegate: DogfightMacShellAppDelegate?
+
+    @MainActor
     static func main() {
         let app = NSApplication.shared
         app.setActivationPolicy(.regular)
 
         let delegate = DogfightMacShellAppDelegate()
+        appDelegate = delegate
         app.delegate = delegate
         app.run()
     }

@@ -15,6 +15,7 @@ This Swift package holds the first playable physics slice for the Dogfight Arena
 - local match loop with player seats, 10-life elimination, kill limit, and time limit
 - original-style runway phase where fire accelerates before takeoff
 - setup/start parity controls in the Mac shell
+- retained AppKit shell lifecycle when run through SwiftPM
 
 ## Run
 
@@ -26,7 +27,7 @@ swift run DogfightMacShell
 
 ## Controls
 
-- `F1`-`F4` toggle player slots before start.
+- `F1`-`F4` cycle original-style player control assignments before start, including `OUT TO LUNCH`.
 - `F5` starts the match.
 - `P` pauses and `Q` quits.
 - P1: `A` / `D` rotate, `W` thrust, `Space` fire / runway acceleration.
