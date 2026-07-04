@@ -2,6 +2,7 @@ import Foundation
 
 public enum FlightOriginalMode: Int, Sendable {
     case inactive
+    case prelaunch
     case runway
     case flight
     case recovery
@@ -63,7 +64,7 @@ public struct FlightOriginalState: Equatable, Sendable {
         fireLatch: Bool = false,
         counter: Int = 0,
         collisionWord: Int = 0xFFFF,
-        mode: FlightOriginalMode = .runway,
+        mode: FlightOriginalMode = .prelaunch,
         livesRemaining: Int = 10
     ) {
         self.x = x
@@ -97,7 +98,7 @@ public struct FlightOriginalProjectile: Equatable, Sendable {
 
 public struct FlightModelOriginal: Sendable {
     public static let worldXMin = 0x3700
-    public static let worldXMax = 0xA780
+    public static let worldXMax = 0xD280
     public static let worldYMin = 0x1200
     public static let worldYMax = 0x8600
     public static let arenaWidth = 1920.0
@@ -118,6 +119,29 @@ public struct FlightModelOriginal: Sendable {
 
     public init() {}
 
+    public static func runwayState(playerID: Int, livesRemaining: Int = 10) -> FlightOriginalState {
+        let starts: [(x: Int, heading: UInt8)] = [
+            (0x4300, 0x68),
+            (0x7E80, 0x08),
+            (0x9700, 0x68),
+            (0xD280, 0x08)
+        ]
+        let start = starts[playerID % starts.count]
+        return FlightOriginalState(
+            x: start.x,
+            y: Self.worldYMax,
+            speed: 0,
+            vx: 0,
+            vy: 0,
+            heading: start.heading,
+            turnInput: 0,
+            fireLatch: false,
+            counter: 0,
+            mode: .prelaunch,
+            livesRemaining: livesRemaining
+        )
+    }
+
     public func step(
         state: FlightOriginalState,
         input: FlightOriginalInput,
@@ -134,6 +158,8 @@ public struct FlightModelOriginal: Sendable {
         switch next.mode {
         case .inactive:
             break
+        case .prelaunch:
+            updatePrelaunch(&next)
         case .runway:
             let exploded = updateRunway(&next, environmentCollisionMask: environmentCollisionMask, projectile: &projectile)
             enteredExplosion = exploded
@@ -163,7 +189,7 @@ public struct FlightModelOriginal: Sendable {
         let xScale = Self.arenaWidth / xRange
         let yScale = arenaYRange / yRange
 
-        let mappedX = (Double(projectile.x) * xScale).clamped(0, Self.arenaWidth)
+        let mappedX = wrappedProjectionX(Double(projectile.x) + Double(Self.worldXMin), xScale: xScale)
         let normalizedY = (Double(projectile.y) * yScale).clamped(0, arenaYRange)
         let mappedY = (Self.arenaYMax - normalizedY).clamped(Self.arenaYMin, Self.arenaYMax)
         let mappedVx = Double(projectile.vx) * xScale * 50.0
@@ -179,7 +205,7 @@ public struct FlightModelOriginal: Sendable {
         let xScale = Self.arenaWidth / xRange
         let yScale = arenaYRange / yRange
 
-        let mappedX = (Double(state.x - Self.worldXMin) * xScale).clamped(0, Self.arenaWidth)
+        let mappedX = wrappedProjectionX(Double(state.x), xScale: xScale)
         let normalizedY = (Double(state.y - Self.worldYMin) * yScale).clamped(0, arenaYRange)
         let mappedY = (Self.arenaYMax - normalizedY).clamped(Self.arenaYMin, Self.arenaYMax)
         return FlightState(
@@ -223,9 +249,6 @@ public struct FlightModelOriginal: Sendable {
         projectile: inout FlightOriginalProjectile?
     ) -> Bool {
         if state.turnInput == 0 {
-            guard state.fireLatch else {
-                return false
-            }
             state.speed = min(state.speed + 0x0005, 0x0300)
             computeVelocity(&state)
             integratePosition(&state)
@@ -239,6 +262,15 @@ public struct FlightModelOriginal: Sendable {
         state.mode = .flight
         let transition = updateFlight(&state, environmentCollisionMask: environmentCollisionMask, projectile: &projectile)
         return transition == .exploding
+    }
+
+    private func updatePrelaunch(_ state: inout FlightOriginalState) {
+        guard state.fireLatch else {
+            return
+        }
+
+        state.mode = .runway
+        state.speed = 0
     }
 
     private func updateFlight(
@@ -286,7 +318,6 @@ public struct FlightModelOriginal: Sendable {
         projectile = spawnProjectileIfNeeded(&state)
 
         state.x += state.vx
-        state.x = wrappedWorldX(state.x)
         state.vy += 1
         state.y += state.vy
 
@@ -328,7 +359,7 @@ public struct FlightModelOriginal: Sendable {
         }
 
         state.livesRemaining -= 1
-        state.mode = .runway
+        state.mode = .prelaunch
         state.speed = 0
         state.vx = 0
         state.vy = 0
@@ -396,21 +427,20 @@ public struct FlightModelOriginal: Sendable {
 
     private func integratePosition(_ state: inout FlightOriginalState) {
         state.x += state.vx
-        state.x = wrappedWorldX(state.x)
         state.y += state.vy
     }
 
-    private func wrappedWorldX(_ x: Int) -> Int {
-        let minX = Self.worldXMin
-        let maxX = Self.worldXMax
-        let width = maxX - minX
-        guard width > 0 else { return x }
-        var normalized = x - minX
-        normalized %= width
-        if normalized < 0 {
-            normalized += width
+    private func wrappedProjectionX(_ worldX: Double, xScale: Double) -> Double {
+        if worldX >= Double(Self.worldXMin), worldX <= Double(Self.worldXMax) {
+            return (worldX - Double(Self.worldXMin)) * xScale
         }
-        return minX + normalized
+
+        let xRange = Double(Self.worldXMax - Self.worldXMin)
+        var wrapped = (worldX - Double(Self.worldXMin)).truncatingRemainder(dividingBy: xRange)
+        if wrapped < 0 {
+            wrapped += xRange
+        }
+        return wrapped * xScale
     }
 
     private func collisionTriggered(testMask: Int, state: FlightOriginalState, environmentMask: Int) -> Bool {

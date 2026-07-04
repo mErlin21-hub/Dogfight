@@ -38,7 +38,9 @@ let package = Package(
         ),
         .executableTarget(
             name: "DogfightMacShell",
-            dependencies: ["DogfightPhysics"]
+            dependencies: ["DogfightPhysics"],
+            resources: [.process("Resources")],
+            swiftSettings: [.unsafeFlags(["-parse-as-library"])]
         )
     ]
 )

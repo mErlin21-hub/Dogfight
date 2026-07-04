@@ -1,5 +1,6 @@
 .venv/
 .captures/
+local-reference/
 .build/
 .swiftpm/
 PhysicsPrototype/.build/

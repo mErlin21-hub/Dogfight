@@ -27,19 +27,57 @@ func runChecks() {
     let diveStep = physicsModel.step(state: diveStart, input: FlightInput(), deltaTime: 1.0 / 60.0)
     check(diveStep.state.speed > diveStart.speed, "descending flight should gain speed")
 
-    var originalState = FlightOriginalState(x: 0x4300, y: 0x8600, mode: .runway)
+    var originalState = FlightModelOriginal.runwayState(playerID: 0)
     let originalIdleRunway = originalModel.step(state: originalState, input: FlightOriginalInput(), environmentCollisionMask: 0)
-    check(originalIdleRunway.state.speed == 0, "original model should not accelerate on runway without fire")
+    check(originalIdleRunway.state.mode == .prelaunch, "0x00c4f994 should stay prelaunch without fire/control")
+    check(originalIdleRunway.state.speed == 0, "0x00c4f994 should not accelerate before launch is armed")
 
-    let originalFireRunway = originalModel.step(
+    let originalArmedRunway = originalModel.step(
         state: originalIdleRunway.state,
         input: FlightOriginalInput(thrustPressed: true),
         environmentCollisionMask: 0
     )
-    check(originalFireRunway.state.speed == 0x0005, "original model should add +0x0005 speed per runway fire tick")
+    check(originalArmedRunway.state.mode == .runway, "0x00c4f994 fire/control should arm runway acceleration handler")
+    check(originalArmedRunway.state.speed == 0, "0x00c4f994 should reset speed to zero when arming runway acceleration")
+
+    let originalFireRunway = originalModel.step(
+        state: originalArmedRunway.state,
+        input: FlightOriginalInput(),
+        environmentCollisionMask: 0
+    )
+    check(originalFireRunway.state.speed == 0x0005, "0x00c4f9e2 should add +0x0005 speed per runway tick without requiring held fire")
 
     let originalRightFacing = originalModel.toFlightState(FlightOriginalState(x: 0x4300, y: 0x8600, heading: 0x60))
     check(abs(originalRightFacing.angle) < 0.001, "original heading 0x60 should render facing right")
+
+    let c4f8d0Starts = [
+        FlightModelOriginal.runwayState(playerID: 0),
+        FlightModelOriginal.runwayState(playerID: 1),
+        FlightModelOriginal.runwayState(playerID: 2),
+        FlightModelOriginal.runwayState(playerID: 3)
+    ]
+    check(c4f8d0Starts.map(\.x) == [0x4300, 0x7e80, 0x9700, 0xd280], "0x00c4f8d0 runway init should use recovered spawn X values")
+    check(c4f8d0Starts.map(\.heading) == [0x68, 0x08, 0x68, 0x08], "0x00c4f8d0 runway init should use recovered heading bytes")
+
+    let c4fc4eNoWrap = originalModel.step(
+        state: FlightOriginalState(x: 0xd280, y: 0x5000, speed: 0x0300, heading: 0x60, mode: .runway),
+        input: FlightOriginalInput(thrustPressed: true),
+        environmentCollisionMask: 0
+    )
+    check(c4fc4eNoWrap.state.x > 0xd280, "0x00c4fc4e position integration should not wrap X in physics state")
+    check(originalModel.toFlightState(c4fc4eNoWrap.state).position.x < 80, "original projection should visually wrap past the right edge")
+
+    let c4fc4eLeftWrap = originalModel.toFlightState(FlightOriginalState(x: 0x3600, y: 0x5000, mode: .flight))
+    check(c4fc4eLeftWrap.position.x > FlightModelOriginal.arenaWidth - 80, "original projection should visually wrap past the left edge")
+
+    let c4fa80TopRecovery = originalModel.step(
+        state: FlightOriginalState(x: 0x5600, y: 0x1500, speed: 0x0200, heading: 0x30, mode: .flight),
+        input: FlightOriginalInput(),
+        environmentCollisionMask: 0
+    )
+    check(c4fa80TopRecovery.state.mode == .recovery, "0x00c4fa80 top edge should enter recovery, not wrap")
+    check(c4fa80TopRecovery.state.speed == 0x0180, "0x00c4fa80 top edge should force speed to 0x0180")
+    check(c4fa80TopRecovery.state.vy == 0, "0x00c4fa80 top edge should clear vertical velocity")
 
     let originalLowSpeedTurn = originalModel.step(
         state: FlightOriginalState(x: 0x4300, y: 0x8600, speed: 0x0010, heading: 0x60, mode: .runway),
@@ -172,6 +210,7 @@ func runChecks() {
     check(originalRespawned, "original explosion should eventually return to runway")
     check(originalExplosionState.planes[0].livesRemaining == 1, "original explosion respawn should consume one life")
     check(originalExplosionState.planes[0].phase == .runway, "original explosion respawn should return plane to runway")
+    check(originalExplosionState.planes[0].originalFlight?.x == 0x4300, "original explosion respawn should reset through 0x00c4f8d0 runway init")
 
     var combatModel = CombatModel(seed: 0x1234)
     combatModel.flightModel.config.gravity = 0

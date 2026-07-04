@@ -2,6 +2,38 @@ import AppKit
 import SwiftUI
 import DogfightPhysics
 
+private enum ShellSoundEvent: String, CaseIterable {
+    case shot = "dfx_shot"
+    case launch = "dfx_launch"
+    case recovery = "dfx_recovery"
+    case crash = "dfx_crash"
+    case cue = "dfx_cue"
+}
+
+@MainActor
+private final class CleanRoomSoundPlayer {
+    private var sounds: [ShellSoundEvent: NSSound]
+
+    init() {
+        var loaded: [ShellSoundEvent: NSSound] = [:]
+        for event in ShellSoundEvent.allCases {
+            if let url = Bundle.module.url(forResource: event.rawValue, withExtension: "wav"),
+               let sound = NSSound(contentsOf: url, byReference: false) {
+                sound.volume = event == .cue ? 0.35 : 0.55
+                loaded[event] = sound
+            }
+        }
+        sounds = loaded
+    }
+
+    func play(_ event: ShellSoundEvent) {
+        guard let sound = sounds[event] else { return }
+        sound.stop()
+        sound.currentTime = 0
+        sound.play()
+    }
+}
+
 private enum DogfightKeyCode: UInt16 {
     case a = 0
     case b = 11
@@ -158,6 +190,7 @@ final class DogfightShellViewModel: ObservableObject {
     private var simulationAccumulator: Double
     private var lastTickTime: Date?
     private var isPaused: Bool
+    private let soundPlayer: CleanRoomSoundPlayer
 
     init() {
         matchModel = MatchModel()
@@ -185,12 +218,7 @@ final class DogfightShellViewModel: ObservableObject {
         ]
 
         let originalModel = FlightModelOriginal()
-        let originalFlights = [
-            FlightOriginalState(x: 0x3c00, y: 0x8600, heading: 0x60, mode: .runway),
-            FlightOriginalState(x: 0x5000, y: 0x8600, heading: 0x60, mode: .runway),
-            FlightOriginalState(x: 0x6400, y: 0x8600, heading: 0x60, mode: .runway),
-            FlightOriginalState(x: 0xa200, y: 0x8600, heading: 0x00, mode: .runway)
-        ]
+        let originalFlights = (0..<4).map { FlightModelOriginal.runwayState(playerID: $0) }
         let planes = originalFlights.enumerated().map { index, originalFlight in
             CombatPlaneState(
                 playerID: index,
@@ -212,6 +240,7 @@ final class DogfightShellViewModel: ObservableObject {
         simulationAccumulator = 0
         lastTickTime = nil
         isPaused = false
+        soundPlayer = CleanRoomSoundPlayer()
     }
 
     func start() {
@@ -257,8 +286,36 @@ final class DogfightShellViewModel: ObservableObject {
             inputs[playerID] = keyboardInput(for: playerID)
         }
 
+        let previousPlanes = Dictionary(uniqueKeysWithValues: matchState.combat.planes.map { ($0.playerID, $0) })
         let result = matchModel.step(state: matchState, inputs: inputs, deltaTime: deltaTime)
+        playSounds(for: result, previousPlanes: previousPlanes)
         matchState = result.state
+    }
+
+    private func playSounds(for result: MatchStepResult, previousPlanes: [Int: CombatPlaneState]) {
+        if result.bulletsFired > 0 {
+            soundPlayer.play(.shot)
+        }
+
+        if !result.hits.isEmpty {
+            soundPlayer.play(.crash)
+        }
+
+        for plane in result.state.combat.planes {
+            guard let previous = previousPlanes[plane.playerID] else { continue }
+            let previousMode = previous.originalFlight?.mode
+            let currentMode = plane.originalFlight?.mode
+
+            if previousMode == .prelaunch, currentMode == .runway {
+                soundPlayer.play(.launch)
+            }
+            if previous.phase != .recovery, plane.phase == .recovery {
+                soundPlayer.play(.recovery)
+            }
+            if previous.phase != .dead, plane.phase == .dead, result.hits.isEmpty {
+                soundPlayer.play(.crash)
+            }
+        }
     }
 
     func keyDown(with event: NSEvent) {
@@ -335,6 +392,7 @@ final class DogfightShellViewModel: ObservableObject {
             matchState.seats[index].isReady = matchState.seats[index].isActive
         }
         stepSimulation(deltaTime: 0)
+        soundPlayer.play(.cue)
     }
 
     func restart() {
@@ -521,13 +579,16 @@ struct DogfightShellView: View {
         drawRunwayBays(in: context, size: size, groundY: groundY)
 
         for plane in state.combat.planes {
-            guard plane.isAlive else { continue }
             let point = CGPoint(
                 x: plane.flight.position.x * xScale,
                 y: size.height * 0.78 - ((plane.flight.position.y - groundAltitude) * altitudeScale)
             )
 
-            drawPlane(in: context, at: point, angle: plane.flight.angle, color: playerColor(for: plane.playerID))
+            if plane.isAlive {
+                drawPlane(in: context, at: point, angle: plane.flight.angle, color: playerColor(for: plane.playerID))
+            } else if plane.originalFlight?.mode == .exploding {
+                drawExplosion(in: context, at: point, counter: plane.originalFlight?.counter ?? 0, color: playerColor(for: plane.playerID))
+            }
         }
 
         for bullet in state.combat.bullets {
@@ -535,8 +596,13 @@ struct DogfightShellView: View {
                 x: bullet.position.x * xScale,
                 y: size.height * 0.78 - ((bullet.position.y - groundAltitude) * altitudeScale)
             )
-            let bulletPath = Path(ellipseIn: CGRect(x: point.x - 4, y: point.y - 4, width: 8, height: 8))
-            context.fill(bulletPath, with: .color(.white))
+            let tail = CGPoint(x: point.x - CGFloat(sign(of: bullet.velocity.x)) * 14, y: point.y + CGFloat(sign(of: bullet.velocity.y)) * 4)
+            var streak = Path()
+            streak.move(to: tail)
+            streak.addLine(to: point)
+            context.stroke(streak, with: .color(.white.opacity(0.85)), lineWidth: 2)
+            let bulletPath = Path(ellipseIn: CGRect(x: point.x - 2, y: point.y - 2, width: 4, height: 4))
+            context.fill(bulletPath, with: .color(Color(red: 1.0, green: 0.9, blue: 0.42)))
         }
 
         if state.phase == .finished {
@@ -552,15 +618,59 @@ struct DogfightShellView: View {
     }
 
     private func drawPlane(in context: GraphicsContext, at point: CGPoint, angle: Double, color: Color) {
-        var body = Path()
-        body.move(to: CGPoint(x: point.x - 18, y: point.y + 2))
-        body.addLine(to: CGPoint(x: point.x + 20, y: point.y))
-        body.addLine(to: CGPoint(x: point.x - 18, y: point.y - 2))
-        body.closeSubpath()
+        let transform = CGAffineTransform(translationX: point.x, y: point.y).rotated(by: CGFloat(-angle))
 
-        let rotated = body.applying(CGAffineTransform(translationX: point.x, y: point.y).rotated(by: CGFloat(-angle)).translatedBy(x: -point.x, y: -point.y))
-        context.fill(rotated, with: .color(color))
-        context.stroke(rotated, with: .color(.white.opacity(0.4)), lineWidth: 1)
+        var fuselage = Path()
+        fuselage.move(to: CGPoint(x: 22, y: 0))
+        fuselage.addLine(to: CGPoint(x: -16, y: -4))
+        fuselage.addLine(to: CGPoint(x: -22, y: 0))
+        fuselage.addLine(to: CGPoint(x: -16, y: 4))
+        fuselage.closeSubpath()
+
+        var upperWing = Path(roundedRect: CGRect(x: -10, y: -13, width: 24, height: 5), cornerRadius: 1.5)
+        var lowerWing = Path(roundedRect: CGRect(x: -12, y: 8, width: 25, height: 5), cornerRadius: 1.5)
+        var tail = Path()
+        tail.move(to: CGPoint(x: -21, y: 0))
+        tail.addLine(to: CGPoint(x: -30, y: -8))
+        tail.addLine(to: CGPoint(x: -26, y: 0))
+        tail.addLine(to: CGPoint(x: -30, y: 8))
+        tail.closeSubpath()
+
+        let struts: [CGFloat] = [-4, 7]
+        for x in struts {
+            var strut = Path()
+            strut.move(to: CGPoint(x: x, y: -9))
+            strut.addLine(to: CGPoint(x: x - 3, y: 10))
+            context.stroke(strut.applying(transform), with: .color(.white.opacity(0.5)), lineWidth: 1)
+        }
+
+        upperWing = upperWing.applying(transform)
+        lowerWing = lowerWing.applying(transform)
+        context.fill(upperWing, with: .color(color.opacity(0.88)))
+        context.fill(lowerWing, with: .color(color.opacity(0.72)))
+        context.fill(tail.applying(transform), with: .color(color.opacity(0.82)))
+        context.fill(fuselage.applying(transform), with: .color(color))
+        context.stroke(fuselage.applying(transform), with: .color(.white.opacity(0.5)), lineWidth: 1)
+
+        let propeller = Path(ellipseIn: CGRect(x: 21, y: -7, width: 4, height: 14)).applying(transform)
+        context.stroke(propeller, with: .color(.white.opacity(0.62)), lineWidth: 1)
+    }
+
+    private func drawExplosion(in context: GraphicsContext, at point: CGPoint, counter: Int, color: Color) {
+        let phase = CGFloat(max(0, min(4, counter))) / 4.0
+        let radius = 18 + (1.0 - phase) * 34
+        let outer = Path(ellipseIn: CGRect(x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2))
+        let innerRadius = max(6, radius * 0.42)
+        let inner = Path(ellipseIn: CGRect(x: point.x - innerRadius, y: point.y - innerRadius, width: innerRadius * 2, height: innerRadius * 2))
+        context.fill(outer, with: .color(Color(red: 1.0, green: 0.34, blue: 0.12).opacity(0.34 + Double(phase) * 0.24)))
+        context.stroke(outer, with: .color(color.opacity(0.8)), lineWidth: 3)
+        context.fill(inner, with: .color(Color(red: 1.0, green: 0.88, blue: 0.32).opacity(0.68)))
+    }
+
+    private func sign(of value: Double) -> Double {
+        if value < 0 { return -1 }
+        if value > 0 { return 1 }
+        return 0
     }
 
     private func drawClouds(in context: GraphicsContext, size: CGSize) {

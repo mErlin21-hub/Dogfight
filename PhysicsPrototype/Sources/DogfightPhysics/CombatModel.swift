@@ -308,10 +308,14 @@ public struct CombatModel: Sendable {
         case .inactive:
             plane.phase = .eliminated
             plane.isAlive = false
-        case .runway where result.state.livesRemaining <= 0:
+        case .prelaunch where result.state.livesRemaining <= 0,
+             .runway where result.state.livesRemaining <= 0:
             plane.phase = .eliminated
             plane.isAlive = false
-        case .runway:
+        case .prelaunch, .runway:
+            let runwayState = FlightModelOriginal.runwayState(playerID: plane.playerID, livesRemaining: result.state.livesRemaining)
+            plane.originalFlight = runwayState
+            plane.flight = originalFlightModel.toFlightState(runwayState)
             plane.phase = .runway
             plane.isAlive = true
             plane.respawnTimer = 0
@@ -351,7 +355,7 @@ public struct CombatModel: Sendable {
         case .inactive:
             plane.phase = .eliminated
             plane.isAlive = false
-        case .runway:
+        case .prelaunch, .runway:
             plane.phase = .runway
         case .flight:
             plane.phase = .flying
