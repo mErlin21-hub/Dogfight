@@ -41,6 +41,10 @@ let package = Package(
             dependencies: ["DogfightPhysics"],
             resources: [.process("Resources")],
             swiftSettings: [.unsafeFlags(["-parse-as-library"])]
+        ),
+        .testTarget(
+            name: "DogfightPhysicsTests",
+            dependencies: ["DogfightPhysics"]
         )
     ]
 )

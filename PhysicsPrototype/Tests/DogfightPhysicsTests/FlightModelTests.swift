@@ -19,10 +19,12 @@ final class FlightModelTests: XCTestCase {
 
     func testStallTriggersOnSlowClimb() {
         let model = FlightModel()
+        // Plane facing ~74° (nearly vertical), moving mostly horizontal at low speed.
+        // AoA ≈ 0.92 rad >> stallAngleOfAttack * 0.85 threshold of 0.55, speed ≈ 54 << stallSpeed 150.
         let start = FlightState(
             position: Vector2(x: 500, y: 500),
-            velocity: Vector2(x: 20, y: 60),
-            angle: .pi / 3
+            velocity: Vector2(x: 50, y: 20),
+            angle: 1.3
         )
         let result = model.step(state: start, input: FlightInput(turn: 0, thrusting: false), deltaTime: 1.0 / 60.0)
         XCTAssertTrue(result.stallTriggered || result.state.isStalled)

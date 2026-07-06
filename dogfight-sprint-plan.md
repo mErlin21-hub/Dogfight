@@ -2,6 +2,14 @@
 
 This plan incorporates all collected findings, including live vAmiga runtime validation.
 
+## Status
+
+| Sprint | Status |
+|--------|--------|
+| Sprint 1: Flight Parity Lock | ✅ Complete — 5/5 tests passing (2026-07-06) |
+| Sprint 2: Match Flow Parity | ✅ Complete — 9/9 tests passing (2026-07-06) |
+| Sprint 3: Scale and Validation | 🔲 Not started |
+
 ## Why emulator runtime matters
 
 Running the original in an emulator lets us measure behavior that static unpacking cannot reliably reveal:

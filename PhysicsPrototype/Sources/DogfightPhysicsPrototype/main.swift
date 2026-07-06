@@ -43,6 +43,10 @@ var currentInputs = scriptedInputs[0].inputs
 var nextScriptIndex = 1
 let dt = 1.0 / 50.0
 let totalFrames = 50 * 20
+let debugFlight = ProcessInfo.processInfo.environment["DEBUG_FLIGHT"] != nil
+var prevStalled: [Int: Bool] = [:]
+var prevPhase: [Int: CombatPlanePhase] = [:]
+var prevThrusting: [Int: Bool] = [:]
 
 print("time,phase,timeRemaining,bullets,p0Score,p1Score,p2Score,p3Score,p0Lives,p1Lives,p2Lives,p3Lives,hits,respawns,winner")
 for frame in 0...totalFrames {
@@ -54,6 +58,31 @@ for frame in 0...totalFrames {
 
     let result = matchModel.step(state: matchState, inputs: currentInputs, deltaTime: dt)
     matchState = result.state
+
+    if debugFlight {
+        for plane in matchState.combat.planes {
+            let pid = plane.playerID
+            let wasStalled = prevStalled[pid] ?? false
+            let wasThrustng = prevThrusting[pid] ?? false
+            let wasPhase = prevPhase[pid]
+            let isThrusting = currentInputs[pid]?.flight.thrusting ?? false
+            if !wasThrustng && isThrusting {
+                print(String(format: "[DBG] %.2f p%d thrust_begin", time, pid))
+            }
+            if wasPhase == .runway && plane.phase == .flying {
+                print(String(format: "[DBG] %.2f p%d liftoff spd=%.0f", time, pid, plane.flight.speed))
+            }
+            if !wasStalled && plane.flight.isStalled {
+                print(String(format: "[DBG] %.2f p%d stall_triggered spd=%.0f", time, pid, plane.flight.speed))
+            } else if wasStalled && !plane.flight.isStalled {
+                print(String(format: "[DBG] %.2f p%d stall_recovered spd=%.0f", time, pid, plane.flight.speed))
+            }
+            prevStalled[pid] = plane.flight.isStalled
+            prevPhase[pid] = plane.phase
+            prevThrusting[pid] = isThrusting
+        }
+    }
+
     let scores = Dictionary(uniqueKeysWithValues: matchState.combat.planes.map { ($0.playerID, $0.score) })
     let lives = Dictionary(uniqueKeysWithValues: matchState.combat.planes.map { ($0.playerID, $0.livesRemaining) })
     print(String(
