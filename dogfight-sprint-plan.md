@@ -6,7 +6,7 @@ This plan incorporates all collected findings, including live vAmiga runtime val
 
 | Sprint | Status |
 |--------|--------|
-| Sprint 1: Flight Parity Lock | ✅ Complete — 5/5 tests passing (2026-07-06) |
+| Sprint 1: Flight Parity Lock | ✅ Complete — 5/5 tests passing (2026-07-06) — Q-quit removed (conflicts WASD) |
 | Sprint 2: Match Flow Parity | ✅ Complete — 9/9 tests passing (2026-07-06) |
 | Sprint 3: Scale and Validation | 🔲 Not started |
 

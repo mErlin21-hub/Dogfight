@@ -366,8 +366,6 @@ final class DogfightShellViewModel: ObservableObject {
             readyActiveSeats()
         case DogfightKeyCode.p.rawValue:
             isPaused.toggle()
-        case DogfightKeyCode.q.rawValue:
-            NSApp.terminate(nil)
         case DogfightKeyCode.escape.rawValue:
             restart()
         default:
@@ -416,7 +414,7 @@ final class DogfightShellViewModel: ObservableObject {
     }
 
     func bindingsSummary() -> String {
-        "F1-F4 cycle controls   F5 start   P pause   Q quit"
+        "F1-F4 cycle controls   F5 start   P pause   Esc restart   Cmd+Q quit"
     }
 
     func assignmentLabel(for playerID: Int) -> String {
