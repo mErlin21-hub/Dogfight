@@ -131,6 +131,14 @@ private let controlBindings: [Int: PlayerBindings] = [
     )
 ]
 
+struct CloudDef: Sendable {
+    var x: Double       // normalized 0..1, wraps
+    var y: Double       // normalized 0..1, fixed
+    var speed: Double   // normalized screen widths per second
+    var width: Double   // normalized, ≤ 0.15
+    var height: Double  // normalized
+}
+
 @main
 struct DogfightMacShellApp {
     @MainActor
@@ -181,6 +189,13 @@ final class DogfightMacShellAppDelegate: NSObject, NSApplicationDelegate {
 @MainActor
 final class DogfightShellViewModel: ObservableObject {
     @Published var matchState: MatchState
+    @Published var clouds: [CloudDef] = [
+        CloudDef(x: 0.10, y: 0.14, speed: 0.0080, width: 0.130, height: 0.048),
+        CloudDef(x: 0.36, y: 0.08, speed: 0.0118, width: 0.150, height: 0.056),
+        CloudDef(x: 0.58, y: 0.22, speed: 0.0065, width: 0.120, height: 0.044),
+        CloudDef(x: 0.78, y: 0.11, speed: 0.0095, width: 0.140, height: 0.052),
+        CloudDef(x: 0.48, y: 0.31, speed: 0.0072, width: 0.110, height: 0.040),
+    ]
 
     private let fixedStep = 1.0 / 50.0
     private var matchModel: MatchModel
@@ -259,6 +274,12 @@ final class DogfightShellViewModel: ObservableObject {
         let now = Date()
         let elapsed = now.timeIntervalSince(lastTickTime ?? now)
         lastTickTime = now
+        // Clouds drift continuously regardless of pause/match state.
+        let dt = min(elapsed, 0.1)
+        for i in clouds.indices {
+            clouds[i].x += clouds[i].speed * dt
+            if clouds[i].x > 1.15 { clouds[i].x -= 1.30 }
+        }
         guard !isPaused else { return }
         simulationAccumulator += min(elapsed, 0.1)
 
@@ -571,7 +592,6 @@ struct DogfightShellView: View {
         let skyGradient = Gradient(colors: [Color(red: 0.06, green: 0.10, blue: 0.22), Color(red: 0.21, green: 0.47, blue: 0.90), Color(red: 0.55, green: 0.83, blue: 1.0)])
         context.fill(Path(CGRect(origin: .zero, size: size)), with: .linearGradient(skyGradient, startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
 
-        drawClouds(in: context, size: size)
         let groundY = size.height * 0.78
         drawTerrain(in: context, size: size, groundY: groundY)
         drawRunwayBays(in: context, size: size, groundY: groundY)
@@ -602,6 +622,9 @@ struct DogfightShellView: View {
             let bulletPath = Path(ellipseIn: CGRect(x: point.x - 2, y: point.y - 2, width: 4, height: 4))
             context.fill(bulletPath, with: .color(Color(red: 1.0, green: 0.9, blue: 0.42)))
         }
+
+        // Clouds drawn last so they occlude planes and bullets.
+        drawClouds(in: context, size: size, clouds: viewModel.clouds)
 
         if state.phase == .finished {
             let message = state.winnerPlayerID.map { "Winner: P\($0 + 1)" } ?? "Match Over"
@@ -671,16 +694,27 @@ struct DogfightShellView: View {
         return 0
     }
 
-    private func drawClouds(in context: GraphicsContext, size: CGSize) {
-        let clouds: [(CGPoint, CGFloat)] = [
-            (CGPoint(x: size.width * 0.16, y: size.height * 0.18), 42),
-            (CGPoint(x: size.width * 0.52, y: size.height * 0.12), 58),
-            (CGPoint(x: size.width * 0.82, y: size.height * 0.22), 48)
-        ]
-
-        for (center, radius) in clouds {
-            let cloud = Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius * 0.45, width: radius * 2, height: radius * 0.9))
-            context.fill(cloud, with: .color(.white.opacity(0.28)))
+    private func drawClouds(in context: GraphicsContext, size: CGSize, clouds: [CloudDef]) {
+        for cloud in clouds {
+            let cx = size.width  * cloud.x
+            let cy = size.height * cloud.y
+            let w  = size.width  * cloud.width
+            let h  = size.height * cloud.height
+            // Three overlapping ellipses produce a bumpy cloud silhouette.
+            let blobs: [(dx: CGFloat, dy: CGFloat, rx: CGFloat, ry: CGFloat)] = [
+                (0,          0,        w * 0.52, h),
+                (-w * 0.28,  h * 0.18, w * 0.44, h * 0.80),
+                ( w * 0.27,  h * 0.12, w * 0.46, h * 0.82),
+            ]
+            for blob in blobs {
+                let rect = CGRect(
+                    x: cx + blob.dx - blob.rx,
+                    y: cy + blob.dy - blob.ry * 0.5,
+                    width:  blob.rx * 2,
+                    height: blob.ry
+                )
+                context.fill(Path(ellipseIn: rect), with: .color(.white.opacity(0.88)))
+            }
         }
     }
 
