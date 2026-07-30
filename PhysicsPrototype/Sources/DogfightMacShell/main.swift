@@ -1,11 +1,39 @@
 import AppKit
+import GameController
 import SwiftUI
 import DogfightPhysics
+
+private let shellResourceBundle: Bundle? = {
+    let bundleName = "DogfightPhysicsPrototype_DogfightMacShell.bundle"
+    let candidates = [
+        Bundle.main.resourceURL?.appendingPathComponent(bundleName),
+        Bundle.main.bundleURL.appendingPathComponent(bundleName),
+        Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent(bundleName)
+    ]
+    return candidates.compactMap { $0 }.lazy.compactMap(Bundle.init(url:)).first
+}()
+
+private func hasTransparentSpriteBackground(_ image: NSImage) -> Bool {
+    guard let data = image.tiffRepresentation,
+          let bitmap = NSBitmapImageRep(data: data),
+          bitmap.hasAlpha else { return false }
+
+    let corners = [
+        (0, 0),
+        (bitmap.pixelsWide - 1, 0),
+        (0, bitmap.pixelsHigh - 1),
+        (bitmap.pixelsWide - 1, bitmap.pixelsHigh - 1)
+    ]
+    return corners.allSatisfy { x, y in
+        (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 1) < 0.05
+    }
+}
 
 private enum ShellSoundEvent: String, CaseIterable {
     case shot = "dfx_shot"
     case launch = "dfx_launch"
     case recovery = "dfx_recovery"
+    case engineRestart = "dfx_engine_restart"
     case crash = "dfx_crash"
     case cue = "dfx_cue"
 }
@@ -17,9 +45,16 @@ private final class CleanRoomSoundPlayer {
     init() {
         var loaded: [ShellSoundEvent: NSSound] = [:]
         for event in ShellSoundEvent.allCases {
-            if let url = Bundle.module.url(forResource: event.rawValue, withExtension: "wav"),
+            if let url = shellResourceBundle?.url(forResource: event.rawValue, withExtension: "wav"),
                let sound = NSSound(contentsOf: url, byReference: false) {
-                sound.volume = event == .cue ? 0.35 : 0.55
+                switch event {
+                case .cue:
+                    sound.volume = 0.35
+                case .engineRestart:
+                    sound.volume = 0.45
+                default:
+                    sound.volume = 0.55
+                }
                 loaded[event] = sound
             }
         }
@@ -72,35 +107,25 @@ private struct PlayerBindings {
     let fire: Set<UInt16>
 }
 
-private enum ControlAssignment: Int, CaseIterable {
-    case firstJoystick
-    case secondJoystick
-    case keysShiftZX
-    case cursorKeys
-    case thirdJoystick
-    case fourthJoystick
+private enum ControlAssignment: Hashable {
+    case keyboard(Int)
+    case controller(GCController)
     case outToLunch
 
     var label: String {
         switch self {
-        case .firstJoystick: return "FIRST JOYSTICK"
-        case .secondJoystick: return "SECOND JOYSTICK"
-        case .keysShiftZX: return "KEYS <SHIFT=Z=X>"
-        case .cursorKeys: return "CURSOR KEYS"
-        case .thirdJoystick: return "THIRD JOYSTICK"
-        case .fourthJoystick: return "FOURTH JOYSTICK"
+        case .keyboard(0): return "KEYS A/D/W/SPACE"
+        case .keyboard(1): return "CURSORS/RETURN"
+        case .keyboard(2): return "KEYS J/L/I/U"
+        case .keyboard(3): return "KEYS F/H/T/Y"
+        case .keyboard(let index): return "KEYBOARD \(index + 1)"
+        case .controller: return "CONTROLLER"
         case .outToLunch: return "OUT TO LUNCH"
         }
     }
 
     var isActive: Bool {
         self != .outToLunch
-    }
-
-    func next() -> ControlAssignment {
-        let cases = Self.allCases
-        let nextIndex = (rawValue + 1) % cases.count
-        return cases[nextIndex]
     }
 }
 
@@ -162,6 +187,7 @@ final class DogfightMacShellAppDelegate: NSObject, NSApplicationDelegate {
     private let viewModel = DogfightShellViewModel()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        installMainMenu()
         let contentView = DogfightShellView(viewModel: viewModel)
             .frame(minWidth: 1200, minHeight: 800)
 
@@ -172,7 +198,7 @@ final class DogfightMacShellAppDelegate: NSObject, NSApplicationDelegate {
             backing: .buffered,
             defer: false
         )
-        window.title = "Dogfight Arena Prototype"
+        window.title = "Dogfight Arena"
         window.center()
         window.contentView = hostingView
         window.makeKeyAndOrderFront(nil)
@@ -184,11 +210,32 @@ final class DogfightMacShellAppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         true
     }
+
+    private func installMainMenu() {
+        let mainMenu = NSMenu()
+        let appMenuItem = NSMenuItem()
+        let appMenu = NSMenu(title: "Dogfight Arena")
+        appMenu.addItem(
+            withTitle: "About Dogfight Arena",
+            action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
+            keyEquivalent: ""
+        )
+        appMenu.addItem(.separator())
+        appMenu.addItem(
+            withTitle: "Quit Dogfight Arena",
+            action: #selector(NSApplication.terminate(_:)),
+            keyEquivalent: "q"
+        )
+        appMenuItem.submenu = appMenu
+        mainMenu.addItem(appMenuItem)
+        NSApp.mainMenu = mainMenu
+    }
 }
 
 @MainActor
 final class DogfightShellViewModel: ObservableObject {
     @Published var matchState: MatchState
+    @Published var showingTitleScreen: Bool
     @Published var clouds: [CloudDef] = [
         CloudDef(x: 0.10, y: 0.14, speed: 0.0080, width: 0.130, height: 0.048),
         CloudDef(x: 0.36, y: 0.08, speed: 0.0118, width: 0.150, height: 0.056),
@@ -206,6 +253,7 @@ final class DogfightShellViewModel: ObservableObject {
     private var lastTickTime: Date?
     private var isPaused: Bool
     private let soundPlayer: CleanRoomSoundPlayer
+    let planeSprites: [Int: NSImage]
 
     init() {
         matchModel = MatchModel()
@@ -218,9 +266,12 @@ final class DogfightShellViewModel: ObservableObject {
         matchModel.config.minPlayersToStart = 2
         matchModel.config.timeLimit = 180
 
+        GCController.shouldMonitorBackgroundEvents = true
+        GCController.startWirelessControllerDiscovery()
+
         let initialAssignments: [Int: ControlAssignment] = [
-            0: .keysShiftZX,
-            1: .cursorKeys,
+            0: .keyboard(0),
+            1: .keyboard(1),
             2: .outToLunch,
             3: .outToLunch
         ]
@@ -249,6 +300,7 @@ final class DogfightShellViewModel: ObservableObject {
             phase: .waiting,
             timeRemaining: matchModel.config.timeLimit
         )
+        showingTitleScreen = true
 
         pressedKeys = []
         controlAssignments = initialAssignments
@@ -256,6 +308,15 @@ final class DogfightShellViewModel: ObservableObject {
         lastTickTime = nil
         isPaused = false
         soundPlayer = CleanRoomSoundPlayer()
+        var sprites: [Int: NSImage] = [:]
+        for playerID in 0..<4 {
+            let url = shellResourceBundle?.url(forResource: "plane_\(playerID)", withExtension: "png")
+                ?? shellResourceBundle?.url(forResource: "plane_\(playerID)", withExtension: "png", subdirectory: "Sprites")
+            if let url, let image = NSImage(contentsOf: url), hasTransparentSpriteBackground(image) {
+                sprites[playerID] = image
+            }
+        }
+        planeSprites = sprites
     }
 
     func start() {
@@ -274,13 +335,13 @@ final class DogfightShellViewModel: ObservableObject {
         let now = Date()
         let elapsed = now.timeIntervalSince(lastTickTime ?? now)
         lastTickTime = now
-        // Clouds drift continuously regardless of pause/match state.
         let dt = min(elapsed, 0.1)
+        guard !isPaused else { return }
+
         for i in clouds.indices {
             clouds[i].x += clouds[i].speed * dt
             if clouds[i].x > 1.15 { clouds[i].x -= 1.30 }
         }
-        guard !isPaused else { return }
         simulationAccumulator += min(elapsed, 0.1)
 
         let maxStepsPerTick = 8
@@ -333,6 +394,9 @@ final class DogfightShellViewModel: ObservableObject {
             if previous.phase != .recovery, plane.phase == .recovery {
                 soundPlayer.play(.recovery)
             }
+            if previous.phase == .recovery, plane.phase == .flying {
+                soundPlayer.play(.engineRestart)
+            }
             if previous.phase != .dead, plane.phase == .dead, result.hits.isEmpty {
                 soundPlayer.play(.crash)
             }
@@ -340,6 +404,17 @@ final class DogfightShellViewModel: ObservableObject {
     }
 
     func keyDown(with event: NSEvent) {
+        if showingTitleScreen {
+            if event.keyCode == DogfightKeyCode.space.rawValue
+                || event.keyCode == DogfightKeyCode.returnKey.rawValue {
+                showingTitleScreen = false
+                soundPlayer.play(.cue)
+            }
+            return
+        }
+        if event.isARepeat && isCommandKey(event.keyCode) {
+            return
+        }
         if handleCommandKey(event.keyCode) {
             return
         }
@@ -350,11 +425,29 @@ final class DogfightShellViewModel: ObservableObject {
         pressedKeys.remove(event.keyCode)
     }
 
+    func releaseAllKeys() {
+        pressedKeys.removeAll()
+        simulationAccumulator = 0
+        lastTickTime = Date()
+    }
+
     private func keyboardInput(for playerID: Int) -> CombatInput {
-        let bindings = controlBindings[playerID] ?? controlBindings[0]!
-        guard controlAssignments[playerID]?.isActive ?? true else {
+        guard let assignment = controlAssignments[playerID] else {
             return CombatInput()
         }
+
+        switch assignment {
+        case .keyboard(let bindingID):
+            guard let bindings = controlBindings[bindingID] else { return CombatInput() }
+            return input(using: bindings)
+        case .controller(let controller):
+            return controllerInput(controller)
+        case .outToLunch:
+            return CombatInput()
+        }
+    }
+
+    private func input(using bindings: PlayerBindings) -> CombatInput {
         let turnLeft = pressedKeys.hasAny(in: bindings.turnLeft)
         let turnRight = pressedKeys.hasAny(in: bindings.turnRight)
         let thrusting = pressedKeys.hasAny(in: bindings.thrust)
@@ -371,6 +464,53 @@ final class DogfightShellViewModel: ObservableObject {
         }
 
         return CombatInput(flight: FlightInput(turn: turn, thrusting: thrusting, firePressed: fire), fire: fire)
+    }
+
+    private func controllerInput(_ controller: GCController) -> CombatInput {
+        guard GCController.controllers().contains(where: { $0 === controller }) else {
+            return CombatInput()
+        }
+
+        if let gamepad = controller.extendedGamepad {
+            let stickTurn = gamepad.leftThumbstick.xAxis.value
+            let dpadTurn = gamepad.dpad.xAxis.value
+            let turn = abs(stickTurn) > 0.15 ? stickTurn : dpadTurn
+            let thrusting = gamepad.buttonA.isPressed
+            let fire = gamepad.buttonB.isPressed || gamepad.rightShoulder.isPressed
+            return CombatInput(
+                flight: FlightInput(turn: Double(turn), thrusting: thrusting, firePressed: fire),
+                fire: fire
+            )
+        }
+
+        if let gamepad = controller.microGamepad {
+            let fire = gamepad.buttonX.isPressed
+            return CombatInput(
+                flight: FlightInput(
+                    turn: Double(gamepad.dpad.xAxis.value),
+                    thrusting: gamepad.buttonA.isPressed,
+                    firePressed: fire
+                ),
+                fire: fire
+            )
+        }
+
+        return CombatInput()
+    }
+
+    private func isCommandKey(_ keyCode: UInt16) -> Bool {
+        switch keyCode {
+        case DogfightKeyCode.f1.rawValue,
+             DogfightKeyCode.f2.rawValue,
+             DogfightKeyCode.f3.rawValue,
+             DogfightKeyCode.f4.rawValue,
+             DogfightKeyCode.f5.rawValue,
+             DogfightKeyCode.p.rawValue,
+             DogfightKeyCode.escape.rawValue:
+            return true
+        default:
+            return false
+        }
     }
 
     private func handleCommandKey(_ keyCode: UInt16) -> Bool {
@@ -399,7 +539,17 @@ final class DogfightShellViewModel: ObservableObject {
         guard matchState.phase == .waiting,
               let index = matchState.seats.firstIndex(where: { $0.playerID == playerID }) else { return }
         let current = controlAssignments[playerID] ?? .outToLunch
-        let next = current.next()
+        let allAssignments = (0..<4).map(ControlAssignment.keyboard)
+            + GCController.controllers().map(ControlAssignment.controller)
+            + [.outToLunch]
+        let occupiedAssignments = Set(controlAssignments.compactMap { assignedPlayerID, assignment in
+            assignedPlayerID != playerID && assignment.isActive ? assignment : nil
+        })
+        let availableAssignments = allAssignments.filter {
+            $0 == current || !$0.isActive || !occupiedAssignments.contains($0)
+        }
+        let currentIndex = availableAssignments.firstIndex(of: current) ?? -1
+        let next = availableAssignments[(currentIndex + 1) % availableAssignments.count]
         controlAssignments[playerID] = next
         matchState.seats[index].isActive = next.isActive
         matchState.seats[index].isReady = false
@@ -417,6 +567,7 @@ final class DogfightShellViewModel: ObservableObject {
     func restart() {
         let fresh = DogfightShellViewModel()
         matchState = fresh.matchState
+        showingTitleScreen = fresh.showingTitleScreen
         matchModel = fresh.matchModel
         pressedKeys = fresh.pressedKeys
         controlAssignments = fresh.controlAssignments
@@ -435,11 +586,17 @@ final class DogfightShellViewModel: ObservableObject {
     }
 
     func bindingsSummary() -> String {
-        "F1-F4 cycle controls   F5 start   P pause   Esc restart   Cmd+Q quit"
+        "F1-F4 assign controls   F5 start   P pause   Esc restart   Cmd+Q quit"
     }
 
     func assignmentLabel(for playerID: Int) -> String {
-        (controlAssignments[playerID] ?? .outToLunch).label
+        let assignment = controlAssignments[playerID] ?? .outToLunch
+        guard case .controller(let controller) = assignment else { return assignment.label }
+        let controllers = GCController.controllers()
+        guard let index = controllers.firstIndex(where: { $0 === controller }) else {
+            return "CONTROLLER DISCONNECTED"
+        }
+        return (controller.vendorName ?? "CONTROLLER \(index + 1)").uppercased()
     }
 
     func seatSummary() -> [MatchSeat] {
@@ -456,21 +613,25 @@ struct DogfightShellView: View {
 
     var body: some View {
         ZStack {
-            VStack(spacing: 0) {
-                header
-                Divider()
-                GeometryReader { proxy in
-                    Canvas { context, size in
-                        drawArena(in: context, size: size)
+            if viewModel.showingTitleScreen {
+                titleScreen
+            } else {
+                VStack(spacing: 0) {
+                    header
+                    Divider()
+                    GeometryReader { proxy in
+                        Canvas { context, size in
+                            drawArena(in: context, size: size)
+                        }
+                        .background(shellBackground)
                     }
-                    .background(shellBackground)
-                }
-                .overlay(alignment: .bottomLeading) {
-                    footer
-                }
-                .overlay {
-                    if viewModel.matchState.phase == .waiting {
-                        setupPanel
+                    .overlay(alignment: .bottomLeading) {
+                        footer
+                    }
+                    .overlay {
+                        if viewModel.matchState.phase == .waiting {
+                            setupPanel
+                        }
                     }
                 }
             }
@@ -484,19 +645,61 @@ struct DogfightShellView: View {
         }
     }
 
+    private var titleScreen: some View {
+        ZStack {
+            Canvas { context, size in
+                drawSky(in: context, size: size)
+                let groundY = size.height * 0.82
+                drawTerrain(in: context, size: size, groundY: groundY)
+                drawTitleHangars(in: context, size: size, groundY: groundY)
+            }
+
+            VStack(spacing: 6) {
+                Text("DOGFIGHT ARENA")
+                    .font(.system(size: 72, weight: .black, design: .monospaced))
+                    .foregroundStyle(Color(red: 0.24, green: 1.0, blue: 0.05))
+                Text("ORIGINAL-PARITY EDITION")
+                    .font(.system(size: 34, weight: .black, design: .monospaced))
+                    .foregroundStyle(Color(red: 0.24, green: 1.0, blue: 0.05))
+
+                Spacer().frame(height: 22)
+
+                Text("INSPIRED BY DOGFIGHT SIMULATOR V1.2B")
+                    .font(.system(size: 22, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.yellow)
+                Text("ORIGINAL GAME BY DAN RHODES - 1994")
+                    .font(.system(size: 28, weight: .black, design: .monospaced))
+                    .foregroundStyle(Color(red: 1.0, green: 0.56, blue: 0.04))
+                Text("CLEAN-ROOM REMAKE")
+                    .font(.system(size: 18, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.white)
+
+                Spacer().frame(height: 28)
+
+                Text("PRESS SPACE")
+                    .font(.system(size: 38, weight: .black, design: .monospaced))
+                    .foregroundStyle(.yellow)
+            }
+            .multilineTextAlignment(.center)
+            .padding(.top, 72)
+            .padding(.bottom, 170)
+        }
+        .background(Color.black)
+    }
+
     private var header: some View {
         HStack {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Dogfight Simulator Parity Lab")
-                    .font(.system(size: 26, weight: .bold, design: .rounded))
-                Text(viewModel.bindingsSummary())
-                    .font(.system(size: 13, weight: .medium, design: .rounded))
-                    .foregroundStyle(.secondary)
-            }
+            Text("DOGFIGHT ARENA")
+                .font(.system(size: 16, weight: .black, design: .monospaced))
+                .foregroundStyle(.white)
+            Text(viewModel.bindingsSummary())
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.72))
             Spacer()
             statusPill
         }
-        .padding(16)
+        .padding(.horizontal, 12)
+        .frame(height: 36)
         .background(headerBackground)
     }
 
@@ -517,10 +720,8 @@ struct DogfightShellView: View {
         }
 
         return Text(label)
-            .font(.system(size: 14, weight: .bold, design: .rounded))
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background(Capsule().fill(Color.white.opacity(0.16)))
+            .font(.system(size: 12, weight: .bold, design: .monospaced))
+            .foregroundStyle(.white)
     }
 
     private var footer: some View {
@@ -530,19 +731,24 @@ struct DogfightShellView: View {
             ZStack(alignment: .bottomLeading) {
                 ForEach(viewModel.seatSummary(), id: \.playerID) { seat in
                     Text("\(lives[seat.playerID] ?? 0)")
-                        .font(.system(size: 38, weight: .black, design: .monospaced))
+                        .font(.system(size: 32, weight: .black, design: .monospaced))
                         .foregroundStyle(seat.isActive ? .white : .white.opacity(0.28))
-                        .shadow(color: playerColor(for: seat.playerID).opacity(0.8), radius: 5)
-                        .position(x: width * CGFloat(Double(seat.playerID) + 0.5) / 4.0, y: 28)
+                        .position(x: width * CGFloat(Double(seat.playerID) + 0.5) / 4.0, y: 24)
                 }
             }
         }
-        .frame(height: 56)
-        .padding(.bottom, 4)
+        .frame(height: 48)
+        .background(Color(red: 0.03, green: 0.22, blue: 0.08).opacity(0.92))
+        .overlay(alignment: .top) {
+            Rectangle().fill(Color(red: 0.26, green: 0.92, blue: 0.20)).frame(height: 2)
+        }
     }
 
     private var setupPanel: some View {
         VStack(alignment: .leading, spacing: 10) {
+            Text("PILOT ASSIGNMENT")
+                .font(.system(size: 24, weight: .black, design: .monospaced))
+                .foregroundStyle(.yellow)
             ForEach(viewModel.seatSummary(), id: \.playerID) { seat in
                 HStack(spacing: 12) {
                     Circle()
@@ -551,7 +757,7 @@ struct DogfightShellView: View {
                     Text("F\(seat.playerID + 1)")
                         .font(.system(size: 18, weight: .bold, design: .monospaced))
                     Text(viewModel.assignmentLabel(for: seat.playerID))
-                        .font(.system(size: 18, weight: .semibold, design: .rounded))
+                        .font(.system(size: 18, weight: .semibold, design: .monospaced))
                 }
             }
             Divider().background(Color.white.opacity(0.45))
@@ -559,9 +765,9 @@ struct DogfightShellView: View {
                 .font(.system(size: 22, weight: .black, design: .monospaced))
         }
         .padding(18)
-        .background(Color.black.opacity(0.54))
+        .background(Color.black.opacity(0.78))
         .foregroundStyle(.white)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .overlay(Rectangle().stroke(Color.white.opacity(0.75), lineWidth: 2))
     }
 
     private var shellBackground: some View {
@@ -573,11 +779,7 @@ struct DogfightShellView: View {
     }
 
     private var headerBackground: some View {
-        LinearGradient(
-            colors: [Color(red: 0.12, green: 0.14, blue: 0.20), Color(red: 0.10, green: 0.12, blue: 0.16)],
-            startPoint: .leading,
-            endPoint: .trailing
-        )
+        Color(red: 0.015, green: 0.025, blue: 0.055)
     }
 
     private func drawArena(in context: GraphicsContext, size: CGSize) {
@@ -589,12 +791,10 @@ struct DogfightShellView: View {
         let altitudeRange = ceilingAltitude - groundAltitude
         let altitudeScale = (size.height * 0.68) / altitudeRange
 
-        let skyGradient = Gradient(colors: [Color(red: 0.06, green: 0.10, blue: 0.22), Color(red: 0.21, green: 0.47, blue: 0.90), Color(red: 0.55, green: 0.83, blue: 1.0)])
-        context.fill(Path(CGRect(origin: .zero, size: size)), with: .linearGradient(skyGradient, startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
+        drawSky(in: context, size: size)
 
         let groundY = size.height * 0.78
         drawTerrain(in: context, size: size, groundY: groundY)
-        drawRunwayBays(in: context, size: size, groundY: groundY)
 
         for plane in state.combat.planes {
             let point = CGPoint(
@@ -603,7 +803,14 @@ struct DogfightShellView: View {
             )
 
             if plane.isAlive {
-                drawPlane(in: context, at: point, angle: plane.flight.angle, color: playerColor(for: plane.playerID))
+                drawPlane(
+                    in: context,
+                    at: point,
+                    angle: plane.flight.angle,
+                    playerID: plane.playerID,
+                    color: playerColor(for: plane.playerID),
+                    sprite: viewModel.planeSprites[plane.playerID]
+                )
             } else if plane.originalFlight?.mode == .exploding {
                 drawExplosion(in: context, at: point, counter: plane.originalFlight?.counter ?? 0, color: playerColor(for: plane.playerID))
             }
@@ -638,43 +845,77 @@ struct DogfightShellView: View {
         }
     }
 
-    private func drawPlane(in context: GraphicsContext, at point: CGPoint, angle: Double, color: Color) {
-        let transform = CGAffineTransform(translationX: point.x, y: point.y).rotated(by: CGFloat(-angle))
+    private func drawPlane(
+        in context: GraphicsContext,
+        at point: CGPoint,
+        angle: Double,
+        playerID: Int,
+        color: Color,
+        sprite: NSImage?
+    ) {
+        if let sprite {
+            let resolved = context.resolve(Image(nsImage: sprite))
+            var spriteContext = context
+            let facesRight = cos(angle) >= 0
+            let uprightAngle = sideViewAngle(angle)
+            spriteContext.concatenate(
+                CGAffineTransform(translationX: point.x, y: point.y)
+                    .rotated(by: CGFloat(-uprightAngle))
+                    .scaledBy(x: facesRight ? -1 : 1, y: 1)
+            )
+            spriteContext.draw(resolved, in: CGRect(x: -34, y: -27, width: 68, height: 54))
+            return
+        }
+
+        let facesRight = cos(angle) >= 0
+        let uprightAngle = sideViewAngle(angle)
+        let transform = CGAffineTransform(translationX: point.x, y: point.y)
+            .rotated(by: CGFloat(-uprightAngle))
+            .scaledBy(x: facesRight ? 1.8 : -1.8, y: 1.8)
 
         var fuselage = Path()
-        fuselage.move(to: CGPoint(x: 22, y: 0))
-        fuselage.addLine(to: CGPoint(x: -16, y: -4))
-        fuselage.addLine(to: CGPoint(x: -22, y: 0))
-        fuselage.addLine(to: CGPoint(x: -16, y: 4))
+        fuselage.move(to: CGPoint(x: 14, y: 0))
+        fuselage.addLine(to: CGPoint(x: -10, y: -3))
+        fuselage.addLine(to: CGPoint(x: -14, y: 0))
+        fuselage.addLine(to: CGPoint(x: -10, y: 3))
         fuselage.closeSubpath()
 
-        var upperWing = Path(roundedRect: CGRect(x: -10, y: -13, width: 24, height: 5), cornerRadius: 1.5)
-        var lowerWing = Path(roundedRect: CGRect(x: -12, y: 8, width: 25, height: 5), cornerRadius: 1.5)
+        var upperWing = Path(CGRect(x: -7, y: -8, width: 16, height: 3))
+        var lowerWing = Path(CGRect(x: -8, y: 5, width: 17, height: 3))
         var tail = Path()
-        tail.move(to: CGPoint(x: -21, y: 0))
-        tail.addLine(to: CGPoint(x: -30, y: -8))
-        tail.addLine(to: CGPoint(x: -26, y: 0))
-        tail.addLine(to: CGPoint(x: -30, y: 8))
+        tail.move(to: CGPoint(x: -12, y: 0))
+        tail.addLine(to: CGPoint(x: -18, y: -5))
+        tail.addLine(to: CGPoint(x: -16, y: 0))
+        tail.addLine(to: CGPoint(x: -18, y: 5))
         tail.closeSubpath()
 
-        let struts: [CGFloat] = [-4, 7]
+        let struts: [CGFloat] = [-3, 5]
         for x in struts {
             var strut = Path()
-            strut.move(to: CGPoint(x: x, y: -9))
-            strut.addLine(to: CGPoint(x: x - 3, y: 10))
-            context.stroke(strut.applying(transform), with: .color(.white.opacity(0.5)), lineWidth: 1)
+            strut.move(to: CGPoint(x: x, y: -5))
+            strut.addLine(to: CGPoint(x: x - 2, y: 6))
+            context.stroke(strut.applying(transform), with: .color(.white), lineWidth: 1)
         }
 
         upperWing = upperWing.applying(transform)
         lowerWing = lowerWing.applying(transform)
-        context.fill(upperWing, with: .color(color.opacity(0.88)))
-        context.fill(lowerWing, with: .color(color.opacity(0.72)))
-        context.fill(tail.applying(transform), with: .color(color.opacity(0.82)))
+        context.fill(upperWing, with: .color(color))
+        context.fill(lowerWing, with: .color(color))
+        context.fill(tail.applying(transform), with: .color(color))
         context.fill(fuselage.applying(transform), with: .color(color))
-        context.stroke(fuselage.applying(transform), with: .color(.white.opacity(0.5)), lineWidth: 1)
+        context.stroke(fuselage.applying(transform), with: .color(.white), lineWidth: 1)
 
-        let propeller = Path(ellipseIn: CGRect(x: 21, y: -7, width: 4, height: 14)).applying(transform)
-        context.stroke(propeller, with: .color(.white.opacity(0.62)), lineWidth: 1)
+        let cockpit = Path(CGRect(x: 1, y: -3, width: 3, height: 3)).applying(transform)
+        context.fill(cockpit, with: .color(.white))
+        let propeller = Path(CGRect(x: 14, y: -5, width: 1, height: 10)).applying(transform)
+        context.fill(propeller, with: .color(.white.opacity(0.85)))
+    }
+
+    private func sideViewAngle(_ angle: Double) -> Double {
+        if cos(angle) >= 0 {
+            return angle
+        }
+        return angle >= 0 ? angle - .pi : angle + .pi
     }
 
     private func drawExplosion(in context: GraphicsContext, at point: CGPoint, counter: Int, color: Color) {
@@ -700,7 +941,6 @@ struct DogfightShellView: View {
             let cy = size.height * cloud.y
             let w  = size.width  * cloud.width
             let h  = size.height * cloud.height
-            // Three overlapping ellipses produce a bumpy cloud silhouette.
             let blobs: [(dx: CGFloat, dy: CGFloat, rx: CGFloat, ry: CGFloat)] = [
                 (0,          0,        w * 0.52, h),
                 (-w * 0.28,  h * 0.18, w * 0.44, h * 0.80),
@@ -713,58 +953,88 @@ struct DogfightShellView: View {
                     width:  blob.rx * 2,
                     height: blob.ry
                 )
-                context.fill(Path(ellipseIn: rect), with: .color(.white.opacity(0.88)))
+                context.fill(Path(ellipseIn: rect), with: .color(Color(red: 0.92, green: 0.94, blue: 0.96)))
             }
         }
     }
 
-    private func drawRunwayBays(in context: GraphicsContext, size: CGSize, groundY: CGFloat) {
-        let bayWidth = size.width * 0.12
-        let bayHeight: CGFloat = 34
-        let centers = [0.08, 0.25, 0.42, 0.92].map { size.width * $0 }
-        for center in centers {
-            let rect = CGRect(x: center - bayWidth * 0.5, y: groundY - bayHeight + 3, width: bayWidth, height: bayHeight)
-            var bay = Path()
-            bay.move(to: CGPoint(x: rect.minX, y: rect.maxY))
-            bay.addLine(to: CGPoint(x: rect.minX + rect.width * 0.2, y: rect.minY))
-            bay.addLine(to: CGPoint(x: rect.maxX - rect.width * 0.2, y: rect.minY))
-            bay.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
-            bay.closeSubpath()
-            context.fill(bay, with: .color(Color.black.opacity(0.42)))
-            context.stroke(bay, with: .color(Color.white.opacity(0.18)), lineWidth: 1)
+    private func drawSky(in context: GraphicsContext, size: CGSize) {
+        let bands: [Color] = [
+            Color(red: 0.015, green: 0.025, blue: 0.09),
+            Color(red: 0.02, green: 0.05, blue: 0.18),
+            Color(red: 0.025, green: 0.10, blue: 0.30),
+            Color(red: 0.03, green: 0.18, blue: 0.45),
+            Color(red: 0.04, green: 0.28, blue: 0.62),
+            Color(red: 0.08, green: 0.42, blue: 0.76),
+            Color(red: 0.18, green: 0.57, blue: 0.84),
+            Color(red: 0.34, green: 0.72, blue: 0.88)
+        ]
+        let bandHeight = size.height * 0.78 / CGFloat(bands.count)
+        for (index, color) in bands.enumerated() {
+            let rect = CGRect(x: 0, y: CGFloat(index) * bandHeight, width: size.width, height: bandHeight + 1)
+            context.fill(Path(rect), with: .color(color))
+        }
+
+        let stars: [(Double, Double)] = [
+            (0.04, 0.05), (0.09, 0.13), (0.15, 0.07), (0.21, 0.18),
+            (0.28, 0.10), (0.34, 0.04), (0.41, 0.15), (0.48, 0.08),
+            (0.55, 0.19), (0.61, 0.05), (0.68, 0.12), (0.73, 0.03),
+            (0.79, 0.17), (0.86, 0.08), (0.92, 0.14), (0.97, 0.05),
+            (0.12, 0.25), (0.38, 0.23), (0.64, 0.27), (0.89, 0.24)
+        ]
+        for (x, y) in stars {
+            let rect = CGRect(x: size.width * x, y: size.height * y, width: 2, height: 2)
+            context.fill(Path(rect), with: .color(.white.opacity(0.85)))
+        }
+    }
+
+    private func drawTitleHangars(in context: GraphicsContext, size: CGSize, groundY: CGFloat) {
+        for center in [0.10, 0.50, 0.90] {
+            let width = max(46, size.width * 0.055)
+            let height = max(34, size.height * 0.055)
+            let x = size.width * center - width * 0.5
+            let wall = CGRect(x: x, y: groundY - height, width: width, height: height)
+            context.fill(Path(wall), with: .color(Color(red: 0.88, green: 0.88, blue: 0.80)))
+
+            var roof = Path()
+            roof.move(to: CGPoint(x: x - 4, y: groundY - height))
+            roof.addLine(to: CGPoint(x: x + width * 0.5, y: groundY - height - 14))
+            roof.addLine(to: CGPoint(x: x + width + 4, y: groundY - height))
+            roof.closeSubpath()
+            context.fill(roof, with: .color(Color(red: 0.46, green: 0.20, blue: 0.08)))
+
+            let door = CGRect(x: x + width * 0.38, y: groundY - height * 0.58, width: width * 0.24, height: height * 0.58)
+            context.fill(Path(door), with: .color(Color(red: 0.35, green: 0.13, blue: 0.04)))
         }
     }
 
     private func drawTerrain(in context: GraphicsContext, size: CGSize, groundY: CGFloat) {
-        var terrain = Path()
-        terrain.move(to: CGPoint(x: 0, y: size.height))
-        terrain.addLine(to: CGPoint(x: 0, y: groundY))
+        var hills = Path()
+        hills.move(to: CGPoint(x: 0, y: groundY))
 
-        let step: CGFloat = 24
+        let step: CGFloat = 18
         var x: CGFloat = 0
         while x <= size.width {
             let normalized = Double(x / size.width)
-            let ridge = sin(normalized * .pi * 6) * 18 + sin(normalized * .pi * 13) * 8
-            terrain.addLine(to: CGPoint(x: x, y: groundY + ridge))
+            let ridge = 42 + sin(normalized * .pi * 5) * 24 + sin(normalized * .pi * 11) * 10
+            hills.addLine(to: CGPoint(x: x, y: groundY - ridge))
             x += step
         }
+        hills.addLine(to: CGPoint(x: size.width, y: groundY))
+        hills.closeSubpath()
+        context.fill(hills, with: .color(Color(red: 0.06, green: 0.35, blue: 0.12)))
 
-        terrain.addLine(to: CGPoint(x: size.width, y: size.height))
-        terrain.closeSubpath()
-
-        context.fill(terrain, with: .linearGradient(
-            Gradient(colors: [Color(red: 0.16, green: 0.48, blue: 0.16), Color(red: 0.10, green: 0.30, blue: 0.10)]),
-            startPoint: CGPoint(x: 0, y: groundY),
-            endPoint: CGPoint(x: 0, y: size.height)
-        ))
+        let ground = CGRect(x: 0, y: groundY, width: size.width, height: size.height - groundY)
+        context.fill(Path(ground), with: .color(Color(red: 0.04, green: 0.24, blue: 0.08)))
+        context.fill(Path(CGRect(x: 0, y: groundY, width: size.width, height: 3)), with: .color(Color(red: 0.28, green: 0.92, blue: 0.18)))
     }
 
     private func playerColor(for playerID: Int) -> Color {
         switch playerID {
-        case 0: return Color(red: 0.25, green: 0.55, blue: 0.95)
-        case 1: return Color(red: 1.0, green: 0.62, blue: 0.16)
-        case 2: return Color(red: 0.35, green: 0.85, blue: 0.45)
-        default: return Color(red: 0.78, green: 0.45, blue: 1.0)
+        case 0: return Color(red: 0.20, green: 0.48, blue: 1.0)
+        case 1: return Color(red: 0.94, green: 0.16, blue: 0.12)
+        case 2: return Color(red: 1.0, green: 0.86, blue: 0.10)
+        default: return Color(red: 0.92, green: 0.92, blue: 0.96)
         }
     }
 }
@@ -797,6 +1067,39 @@ final class KeyCaptureNSView: NSView {
 
     override var acceptsFirstResponder: Bool {
         true
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        NotificationCenter.default.removeObserver(
+            self,
+            name: NSWindow.didResignKeyNotification,
+            object: nil
+        )
+
+        guard let window else { return }
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(windowDidResignKey),
+            name: NSWindow.didResignKeyNotification,
+            object: window
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(windowDidResignKey),
+            name: NSWindow.willEnterFullScreenNotification,
+            object: window
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(windowDidResignKey),
+            name: NSWindow.didExitFullScreenNotification,
+            object: window
+        )
+    }
+
+    @objc private func windowDidResignKey(_ notification: Notification) {
+        viewModel?.releaseAllKeys()
     }
 
     override func keyDown(with event: NSEvent) {

@@ -16,6 +16,7 @@ public struct CombatConfig: Sendable {
     public var runwayTakeoffSpeed: Double = 145
     public var bulletSpeed: Double = 1100
     public var bulletLifetime: Double = 1.8
+    public var bulletRange: Double = 900
     public var bulletRadius: Double = 6
     public var planeRadius: Double = 24
     public var fireCooldown: Double = 0.18
@@ -83,6 +84,7 @@ public struct CombatBullet: Equatable, Sendable {
     public var position: Vector2
     public var velocity: Vector2
     public var age: Double
+    public var distanceTraveled: Double
     public var isAlive: Bool
 
     public init(
@@ -90,12 +92,14 @@ public struct CombatBullet: Equatable, Sendable {
         position: Vector2,
         velocity: Vector2,
         age: Double = 0,
+        distanceTraveled: Double = 0,
         isAlive: Bool = true
     ) {
         self.ownerID = ownerID
         self.position = position
         self.velocity = velocity
         self.age = age
+        self.distanceTraveled = distanceTraveled
         self.isAlive = isAlive
     }
 }
@@ -153,7 +157,14 @@ public struct CombatModel: Sendable {
 
             if plane.isAlive {
                 if plane.originalFlight != nil {
-                    if let projectile = stepOriginalFlight(&plane, input: input) {
+                    let activeProjectileCount = next.bullets.lazy.filter {
+                        $0.isAlive && $0.ownerID == plane.playerID
+                    }.count
+                    if let projectile = stepOriginalFlight(
+                        &plane,
+                        input: input,
+                        projectileSlotAvailable: activeProjectileCount < 2
+                    ) {
                         let mappedProjectile = originalFlightModel.toFlightProjectile(projectile)
                         next.bullets.append(
                             CombatBullet(
@@ -218,13 +229,39 @@ public struct CombatModel: Sendable {
             var bullet = next.bullets[index]
             guard bullet.isAlive else { continue }
 
+            let displacement = bullet.velocity * dt
             bullet.age += dt
-            bullet.position = bullet.position + bullet.velocity * dt
-            bullet.position = wrap(position: bullet.position)
-            if bullet.age >= config.bulletLifetime {
+            bullet.distanceTraveled += displacement.length
+            bullet.position = bullet.position + displacement
+            bullet.position = wrapHorizontally(position: bullet.position)
+            if bullet.age >= config.bulletLifetime
+                || bullet.distanceTraveled >= config.bulletRange
+                || bullet.position.y <= flightModel.config.groundAltitude
+                || bullet.position.y >= config.arenaBounds.y {
                 bullet.isAlive = false
             }
             next.bullets[index] = bullet
+        }
+
+        if next.planes.count > 1 {
+            for firstIndex in next.planes.indices {
+                for secondIndex in next.planes.indices where secondIndex > firstIndex {
+                    let first = next.planes[firstIndex]
+                    let second = next.planes[secondIndex]
+                    guard first.isAlive,
+                          second.isAlive,
+                          isAirborne(first.phase),
+                          isAirborne(second.phase),
+                          wrappedDistance(first.flight.position, second.flight.position) <= config.planeRadius * 2 else {
+                        continue
+                    }
+
+                    registerHit(on: &next.planes[firstIndex])
+                    registerHit(on: &next.planes[secondIndex])
+                    hits.append(CombatHit(shooterID: second.playerID, targetID: first.playerID))
+                    hits.append(CombatHit(shooterID: first.playerID, targetID: second.playerID))
+                }
+            }
         }
 
         for bulletIndex in next.bullets.indices {
@@ -254,6 +291,16 @@ public struct CombatModel: Sendable {
         next.bullets = next.bullets.filter { $0.isAlive }
 
         return CombatStepResult(state: next, hits: hits, respawns: respawns, bulletsFired: bulletsFired)
+    }
+
+    private func isAirborne(_ phase: CombatPlanePhase) -> Bool {
+        phase == .flying || phase == .recovery
+    }
+
+    private func wrappedDistance(_ first: Vector2, _ second: Vector2) -> Double {
+        let directX = abs(first.x - second.x)
+        let wrappedX = min(directX, max(0, config.arenaBounds.x - directX))
+        return Vector2(x: wrappedX, y: first.y - second.y).length
     }
 
     private mutating func registerHit(on plane: inout CombatPlaneState) {
@@ -331,7 +378,11 @@ public struct CombatModel: Sendable {
         }
     }
 
-    private func stepOriginalFlight(_ plane: inout CombatPlaneState, input: CombatInput) -> FlightOriginalProjectile? {
+    private func stepOriginalFlight(
+        _ plane: inout CombatPlaneState,
+        input: CombatInput,
+        projectileSlotAvailable: Bool
+    ) -> FlightOriginalProjectile? {
         guard let originalState = plane.originalFlight else { return nil }
         let turnControl: Int
         if input.flight.turn < -0.05 {
@@ -342,9 +393,13 @@ public struct CombatModel: Sendable {
             turnControl = 0
         }
 
+        let actionPressed = input.fire || input.flight.thrusting
+        let actionAvailable = originalState.mode == .prelaunch
+            || originalState.mode == .runway
+            || projectileSlotAvailable
         let result = originalFlightModel.step(
             state: sync(originalState, livesRemaining: plane.livesRemaining),
-            input: FlightOriginalInput(turnControl: turnControl, thrustPressed: input.fire || input.flight.thrusting),
+            input: FlightOriginalInput(turnControl: turnControl, thrustPressed: actionPressed && actionAvailable),
             environmentCollisionMask: 0
         )
         plane.originalFlight = result.state
@@ -448,18 +503,12 @@ public struct CombatModel: Sendable {
         return true
     }
 
-    private func wrap(position: Vector2) -> Vector2 {
+    private func wrapHorizontally(position: Vector2) -> Vector2 {
         var wrapped = position
         if wrapped.x < 0 {
             wrapped.x += config.arenaBounds.x
         } else if wrapped.x > config.arenaBounds.x {
             wrapped.x -= config.arenaBounds.x
-        }
-
-        if wrapped.y < 0 {
-            wrapped.y += config.arenaBounds.y
-        } else if wrapped.y > config.arenaBounds.y {
-            wrapped.y -= config.arenaBounds.y
         }
 
         return wrapped

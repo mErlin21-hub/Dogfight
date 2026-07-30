@@ -107,9 +107,12 @@ public struct MatchModel: Sendable {
 
         switch config.victoryMode {
         case .livesElimination:
-            if let lifeWinner = winnerByLives(in: next.combat, activePlayerIDs: activePlayerIDs) {
+            let contenders = next.combat.planes.filter {
+                activePlayerIDs.contains($0.playerID) && $0.livesRemaining > 0
+            }
+            if contenders.count <= 1 {
                 next.phase = .finished
-                next.winnerPlayerID = lifeWinner
+                next.winnerPlayerID = contenders.first?.playerID
                 finished = true
             }
         case .killLimit:
@@ -171,12 +174,6 @@ public struct MatchModel: Sendable {
         }
         prepared.bullets = []
         return prepared
-    }
-
-    private func winnerByLives(in combat: CombatState, activePlayerIDs: Set<Int>) -> Int? {
-        let contenders = combat.planes.filter { activePlayerIDs.contains($0.playerID) && $0.livesRemaining > 0 }
-        guard contenders.count == 1 else { return nil }
-        return contenders.first?.playerID
     }
 
     private func winnerByKills(in combat: CombatState, activePlayerIDs: Set<Int>) -> Int? {

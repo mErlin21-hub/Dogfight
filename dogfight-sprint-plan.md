@@ -8,7 +8,7 @@ This plan incorporates all collected findings, including live vAmiga runtime val
 |--------|--------|
 | Sprint 1: Flight Parity Lock | ✅ Complete — 5/5 tests passing (2026-07-06) — Q-quit removed (conflicts WASD) |
 | Sprint 2: Match Flow Parity | ✅ Complete — 9/9 tests passing (2026-07-06) — moving clouds with occlusion added |
-| Sprint 3: Scale and Validation | 🔲 Not started |
+| Sprint 3: Scale and Validation | 🟨 In progress — controller routing and parity lifecycle checks implemented; physical 2-4 player stress pass remains |
 
 ## Why emulator runtime matters
 

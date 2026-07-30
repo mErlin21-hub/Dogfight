@@ -25,12 +25,34 @@ swift run DogfightPhysicsPrototype
 swift run DogfightMacShell
 ```
 
+## Build the macOS app
+
+From the repository root:
+
+```sh
+tools/build_macos_app.sh
+open "$HOME/Applications/Dogfight Arena 0.2.9.app"
+```
+
+The builder creates a release-mode, ad-hoc signed app in `~/Applications` and a portable ZIP in the repository's `dist/` directory, both named with the current repository version. It refuses to replace either artifact. Set `DOGFIGHT_APP_DIR` to choose another non-iCloud app location. The ZIP remains stable inside an iCloud-backed workspace, where Finder metadata can invalidate a bare signed app.
+
+The Mac shell deliberately uses a small, banded Amiga-inspired palette, detailed clean-room replacement aircraft, sparse game chrome, and generated mono 8-bit effects. Public v1.2B screenshots and recovered sample metadata are measurement references only; no original pixels or sample bytes ship in the package.
+Successful stall recovery plays a short clean-room engine-catch cue as the plane returns to normal flight.
+
 ## Controls
 
-- `F1`-`F4` cycle original-style player control assignments before start, including `OUT TO LUNCH`.
+- Press Space or Return on the credited title screen to open pilot assignment.
+- Connect macOS-compatible game controllers before assigning seats.
+- `F1`-`F4` cycle each seat through the four keyboard layouts, connected controllers, and `OUT TO LUNCH`.
 - `F5` starts the match.
-- `P` pauses and `Q` quits.
-- P1: `A` / `D` rotate, `W` thrust, `Space` fire / runway acceleration.
-- P2: left / right arrows rotate, up arrow thrust, Return fire / runway acceleration.
-- P3: `J` / `L` rotate, `I` thrust, `U` fire / runway acceleration.
-- P4: `F` / `H` rotate, `T` thrust, `Y` fire / runway acceleration.
+- `P` pauses, `Esc` restarts, and `Cmd+Q` quits.
+- Keyboard 1: `A` / `D` rotate, `W` or `Space` action.
+- Keyboard 2: left / right arrows rotate, up arrow or Return action.
+- Keyboard 3: `J` / `L` rotate, `I` or `U` action.
+- Keyboard 4: `F` / `H` rotate, `T` or `Y` action.
+- Extended controller: left stick or d-pad rotates; A or B/right shoulder performs the parity action.
+- Micro controller: d-pad rotates; A or X performs the parity action.
+
+The parity flight model uses the original one-button behavior: action starts runway acceleration and fires once airborne.
+Shots wrap horizontally with the arena, but have a finite travel range and stop at the ground or vertical arena edge. Entering or leaving fullscreen clears held input and simulation backlog. Turning off the runway normalizes departure speed to prevent delayed launch from creating a persistent speed advantage.
+Airborne planes destroy each other on contact without awarding either player a score. Planes on the runway do not collide.

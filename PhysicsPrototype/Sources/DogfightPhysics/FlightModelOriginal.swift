@@ -259,6 +259,7 @@ public struct FlightModelOriginal: Sendable {
             return false
         }
 
+        state.speed = min(state.speed, 0x0180)
         state.mode = .flight
         let transition = updateFlight(&state, environmentCollisionMask: environmentCollisionMask, projectile: &projectile)
         return transition == .exploding
@@ -368,22 +369,21 @@ public struct FlightModelOriginal: Sendable {
     }
 
     private func updateHeading(_ state: inout FlightOriginalState) {
-        var angle = Int(state.heading)
-        angle += state.turnInput
-        var nibble = (angle >> 4) & 0xFF
+        var angle = UInt8(truncatingIfNeeded: Int(state.heading) + state.turnInput)
+        var nibble = Int(angle >> 4)
 
         if nibble == 0x0f {
-            angle -= 0x40
+            angle &-= 0x40
         } else if nibble == 0x0c {
-            angle += 0x40
+            angle &+= 0x40
         }
 
-        nibble = (angle >> 4) & 0xFF
+        nibble = Int(angle >> 4)
         if nibble >= Self.headingTable.count {
-            angle = angle & 0x3f
+            angle &= 0x3f
         }
 
-        state.heading = UInt8(truncatingIfNeeded: angle)
+        state.heading = angle
     }
 
     private func computeVelocity(_ state: inout FlightOriginalState) {
