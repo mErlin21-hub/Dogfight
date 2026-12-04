@@ -10,6 +10,7 @@ Clean-room remake of the Dogfight-style local multiplayer biplane combat brief.
 - Projectiles have finite travel range and are removed at the ground/vertical arena edges instead of wrapping vertically.
 - Runway departure speed and fullscreen input timing are normalized so resizing or waiting cannot grant a persistent speed advantage.
 - Airborne planes collide with each other, destroying both without awarding a kill score; runway overlap remains safe.
+- Headless 4-player stress tests cover match stability to conclusion, run-to-run determinism, and safe-distance air respawns; legacy respawns now stay above terrain so bullets cannot vanish on spawn.
 - The Mac shell opens on a clean-room Amiga-inspired title screen crediting Dan Rhodes and the 1994 original before pilot assignment.
 - The Mac shell uses a clean-room low-resolution sky, terrain, detailed replacement aircraft, cloud, and HUD treatment informed by public v1.2B references.
 - Bundled clean-room 8-bit mono effects match recovered Paula sample durations; the original samples are not distributed.

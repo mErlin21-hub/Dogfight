@@ -481,10 +481,16 @@ public struct CombatModel: Sendable {
     }
 
     private mutating func chooseSpawnPosition(avoiding planes: [CombatPlaneState]) -> Vector2 {
+        // Keep spawns above terrain so respawned planes start airborne in clear air.
+        let minY = max(config.planeRadius, flightModel.config.groundAltitude + config.planeRadius * 2)
+        let maxY = config.arenaBounds.y - config.planeRadius
+        guard minY < maxY else {
+            return Vector2(x: config.arenaBounds.x * 0.5, y: config.arenaBounds.y * 0.5)
+        }
         for _ in 0..<max(1, config.respawnAttempts) {
             let candidate = Vector2(
                 x: randomDouble(config.planeRadius, config.arenaBounds.x - config.planeRadius),
-                y: randomDouble(config.planeRadius, config.arenaBounds.y - config.planeRadius)
+                y: randomDouble(minY, maxY)
             )
             if isSafeSpawn(candidate, avoiding: planes) {
                 return candidate

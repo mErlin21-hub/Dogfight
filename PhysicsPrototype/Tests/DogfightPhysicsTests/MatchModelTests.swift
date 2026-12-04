@@ -495,6 +495,182 @@ final class MatchModelTests: XCTestCase {
         XCTAssertEqual(result.state.winnerPlayerID, 0)
     }
 
+    // MARK: - Sprint 3: scale and validation stress pass
+
+    private func fourPlayerBotInputs(tick: Int, playerCount: Int) -> [Int: CombatInput] {
+        var inputs: [Int: CombatInput] = [:]
+        // Original runway physics needs a full-speed taxi roll (~0x180 / 0x5 per
+        // tick) before the plane leaves the runway without stalling into recovery.
+        let takeoffTicks = 100
+        for player in 0..<playerCount {
+            let turn: Double
+            let fire: Bool
+            if tick < takeoffTicks {
+                turn = 0
+                fire = false
+            } else {
+                let phase = Double(tick % 120) / 120.0 * 2 * Double.pi + Double(player) * Double.pi / 2
+                turn = sin(phase)
+                fire = (tick / 6 + player) % 5 != 0
+            }
+            inputs[player] = CombatInput(
+                flight: FlightInput(turn: turn, thrusting: true),
+                fire: fire
+            )
+        }
+        return inputs
+    }
+
+    func testFourPlayerOriginalParityMatchRemainsStableUntilConclusion() {
+        var matchConfig = MatchConfig()
+        matchConfig.victoryMode = .livesElimination
+        matchConfig.minPlayersToStart = 4
+        matchConfig.timeLimit = 300
+        var combatConfig = CombatConfig()
+        combatConfig.startingLives = 3
+        let combatModel = CombatModel(config: combatConfig, seed: 0xD06F1E7)
+        var matchModel = MatchModel(combatModel: combatModel, config: matchConfig)
+
+        let originalModel = FlightModelOriginal()
+        let seats = (0..<4).map { MatchSeat(playerID: $0, displayName: "P\($0)") }
+        let planes = (0..<4).map { player in
+            let originalFlight = FlightModelOriginal.runwayState(playerID: player)
+            return CombatPlaneState(
+                playerID: player,
+                flight: originalModel.toFlightState(originalFlight),
+                originalFlight: originalFlight,
+                phase: .runway,
+                isAlive: true,
+                livesRemaining: combatConfig.startingLives
+            )
+        }
+        var state = MatchState(seats: seats, combat: CombatState(planes: planes), phase: .waiting)
+
+        var tick = 0
+        var finished = false
+        let maxTicks = Int(matchConfig.timeLimit * 50) + 1
+        while tick < maxTicks && !finished {
+            let inputs = fourPlayerBotInputs(tick: tick, playerCount: 4)
+            let result = matchModel.step(state: state, inputs: inputs, deltaTime: 1.0 / 50.0)
+            state = result.state
+
+            XCTAssertLessThanOrEqual(state.combat.bullets.count, 8, "4 original planes may hold at most 2 projectiles each")
+            for plane in state.combat.planes {
+                XCTAssertGreaterThanOrEqual(plane.livesRemaining, 0, "lives must never go negative")
+                XCTAssertFalse(
+                    plane.isAlive && (plane.phase == .dead || plane.phase == .eliminated),
+                    "an alive plane cannot be dead or eliminated"
+                )
+            }
+            finished = result.finished
+            tick += 1
+        }
+
+        XCTAssertTrue(finished, "4-player lives match should conclude under sustained fire")
+        XCTAssertEqual(state.phase, .finished)
+        let contenders = state.combat.planes.filter { $0.livesRemaining > 0 }
+        XCTAssertEqual(contenders.count, 1, "lives elimination should end with exactly one surviving contender")
+        XCTAssertEqual(state.winnerPlayerID, contenders.first?.playerID)
+    }
+
+    func testFourPlayerOriginalParityMatchIsDeterministic() {
+        func runOnce() -> (MatchState, Int?) {
+            var matchConfig = MatchConfig()
+            matchConfig.victoryMode = .livesElimination
+            matchConfig.minPlayersToStart = 4
+            matchConfig.timeLimit = 120
+            var combatConfig = CombatConfig()
+            combatConfig.startingLives = 3
+            let combatModel = CombatModel(config: combatConfig, seed: 0xD06F1E7)
+            var matchModel = MatchModel(combatModel: combatModel, config: matchConfig)
+
+            let originalModel = FlightModelOriginal()
+            let seats = (0..<4).map { MatchSeat(playerID: $0, displayName: "P\($0)") }
+            let planes = (0..<4).map { player in
+                let originalFlight = FlightModelOriginal.runwayState(playerID: player)
+                return CombatPlaneState(
+                    playerID: player,
+                    flight: originalModel.toFlightState(originalFlight),
+                    originalFlight: originalFlight,
+                    phase: .runway,
+                    isAlive: true,
+                    livesRemaining: combatConfig.startingLives
+                )
+            }
+            var state = MatchState(seats: seats, combat: CombatState(planes: planes), phase: .waiting)
+
+            var tick = 0
+            var winner: Int?
+            while tick <= 120 * 50 {
+                let inputs = fourPlayerBotInputs(tick: tick, playerCount: 4)
+                let result = matchModel.step(state: state, inputs: inputs, deltaTime: 1.0 / 50.0)
+                state = result.state
+                if result.finished {
+                    winner = state.winnerPlayerID
+                    break
+                }
+                tick += 1
+            }
+            return (state, winner)
+        }
+
+        let first = runOnce()
+        let second = runOnce()
+        XCTAssertEqual(first.0, second.0)
+        XCTAssertEqual(first.1, second.1)
+    }
+
+    func testAirRespawnStaysSafeDistanceFromLivingPlanes() {
+        var model = CombatModel(seed: 0xBADA55)
+        model.config.respawnDelayLower = 0
+        model.config.respawnDelayUpper = 0
+
+        let planePositions = [
+            Vector2(x: 400, y: 500),
+            Vector2(x: 1200, y: 300),
+            Vector2(x: 900, y: 800)
+        ]
+        var state = CombatState(planes: planePositions.enumerated().map { index, position in
+            CombatPlaneState(
+                playerID: index,
+                flight: FlightState(position: position),
+                phase: .flying,
+                livesRemaining: 10
+            )
+        })
+
+        var expectedLives = 10
+        for _ in 0..<5 {
+            let victimPosition = state.planes[0].flight.position
+            state.bullets = [
+                CombatBullet(ownerID: 1, position: victimPosition, velocity: .zero)
+            ]
+            let hitResult = model.step(state: state, inputs: [:], deltaTime: 1.0 / 50.0)
+            state = hitResult.state
+            expectedLives -= 1
+            XCTAssertEqual(state.planes[0].livesRemaining, expectedLives, "one hit should decrement one life")
+
+            var respawned = false
+            for _ in 0..<20 {
+                let respawnResult = model.step(state: state, inputs: [:], deltaTime: 1.0 / 50.0)
+                state = respawnResult.state
+                if let respawn = respawnResult.respawns.first {
+                    respawned = true
+                    for other in state.planes where other.playerID != respawn.playerID && other.isAlive {
+                        let distance = (other.flight.position - respawn.position).length
+                        XCTAssertGreaterThanOrEqual(
+                            distance,
+                            model.config.safeSpawnDistance,
+                            "respawn must stay clear of living planes"
+                        )
+                    }
+                    break
+                }
+            }
+            XCTAssertTrue(respawned, "plane should respawn after being killed")
+        }
+    }
+
     func testTimeLimitModeEndsOnExpiry() {
         var matchModel = MatchModel()
         matchModel.config.victoryMode = .timeLimit
