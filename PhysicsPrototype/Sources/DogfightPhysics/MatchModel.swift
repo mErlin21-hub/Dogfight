@@ -23,7 +23,7 @@ public enum ArenaTwist: String, CaseIterable, Equatable, Sendable {
         switch self {
         case .classicParity: return "CLASSIC PARITY"
         case .suddenDeath: return "SUDDEN DEATH (1 LIFE)"
-        case .crosswind: return "CROSSWIND"
+        case .crosswind: return "CROSSWIND (LEFT)"
         }
     }
 }

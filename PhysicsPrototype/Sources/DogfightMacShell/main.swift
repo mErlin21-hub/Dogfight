@@ -148,6 +148,8 @@ struct DogfightMacShellApp {
 final class DogfightMacShellAppDelegate: NSObject, NSApplicationDelegate {
     private var window: NSWindow?
     private let viewModel = DogfightShellViewModel()
+    private var keyMonitor: Any?
+    private var windowObservers: [NSObjectProtocol] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMainMenu()
@@ -167,7 +169,48 @@ final class DogfightMacShellAppDelegate: NSObject, NSApplicationDelegate {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         self.window = window
+
+        let nc = NotificationCenter.default
+        for name in [
+            NSWindow.didResignKeyNotification,
+            NSWindow.willEnterFullScreenNotification,
+            NSWindow.didExitFullScreenNotification
+        ] {
+            let observer = nc.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.viewModel.releaseAllKeys()
+                }
+            }
+            windowObservers.append(observer)
+        }
+
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
+            guard let self, self.window?.isKeyWindow == true else { return event }
+            if event.modifierFlags.contains(.command) {
+                return event
+            }
+            if event.type == .keyDown {
+                self.viewModel.keyDown(with: event)
+            } else {
+                self.viewModel.keyUp(with: event)
+            }
+            return nil
+        }
+
         viewModel.start()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+            self.keyMonitor = nil
+        }
+        let nc = NotificationCenter.default
+        for observer in windowObservers {
+            nc.removeObserver(observer)
+        }
+        windowObservers.removeAll()
+        viewModel.shutdown()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -204,9 +247,10 @@ final class DogfightShellViewModel: ObservableObject {
     @Published var selectedArenaTwist: ArenaTwist = .classicParity
     @Published var sessionWins: [Int: Int] = [:]
     @Published var matchAwards: [MatchAward] = []
-    @Published var pulsePhase: Double = 0
+    @Published private(set) var frameTick: UInt64 = 0
     @Published var isMuted: Bool = false
-    @Published var clouds: [CloudDef] = [
+    var pulsePhase: Double = 0
+    var clouds: [CloudDef] = [
         CloudDef(x: 0.12, y: 0.34, speed: 0.0028, width: 0.130, height: 0.072),
         CloudDef(x: 0.39, y: 0.39, speed: 0.0036, width: 0.150, height: 0.084),
         CloudDef(x: 0.65, y: 0.31, speed: 0.0023, width: 0.120, height: 0.068),
@@ -295,12 +339,19 @@ final class DogfightShellViewModel: ObservableObject {
         timer?.invalidate()
         simulationAccumulator = 0
         lastTickTime = Date()
-        timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 120.0, repeats: true) { [weak self] _ in
-            Task { @MainActor in
+        let newTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
                 self?.tick()
             }
         }
-        RunLoop.main.add(timer!, forMode: .common)
+        timer = newTimer
+        RunLoop.main.add(newTimer, forMode: .common)
+    }
+
+    func shutdown() {
+        timer?.invalidate()
+        timer = nil
+        soundPlayer.stop()
     }
 
     private func tick() {
@@ -313,24 +364,27 @@ final class DogfightShellViewModel: ObservableObject {
             return
         }
 
-        let cloudMult = selectedSkyTheme.cloudSpeedMultiplier * (selectedArenaTwist == .crosswind ? 2.1 : 1.0)
+        let cloudMult = selectedSkyTheme.cloudSpeedMultiplier * (selectedArenaTwist == .crosswind ? 2.4 : 1.0)
         for i in clouds.indices {
             clouds[i].x -= clouds[i].speed * cloudMult * dt
             if clouds[i].x < -0.15 { clouds[i].x += 1.30 }
         }
         pulsePhase += dt
         effects.step(dt: dt, theme: selectedSkyTheme, crosswindActive: selectedArenaTwist == .crosswind)
-        simulationAccumulator += min(elapsed, 0.1)
 
-        let maxStepsPerTick = 8
-        var steps = 0
-        while simulationAccumulator >= fixedStep && steps < maxStepsPerTick {
-            stepSimulation(deltaTime: fixedStep)
-            simulationAccumulator -= fixedStep
-            steps += 1
-        }
-
-        if steps == maxStepsPerTick {
+        if matchState.phase == .running {
+            simulationAccumulator += dt
+            let maxStepsPerTick = 6
+            var steps = 0
+            while simulationAccumulator >= fixedStep && steps < maxStepsPerTick {
+                stepSimulation(deltaTime: fixedStep)
+                simulationAccumulator -= fixedStep
+                steps += 1
+            }
+            if steps == maxStepsPerTick {
+                simulationAccumulator = 0
+            }
+        } else {
             simulationAccumulator = 0
         }
 
@@ -338,6 +392,8 @@ final class DogfightShellViewModel: ObservableObject {
             planes: matchState.combat.planes,
             active: !showingTitleScreen && matchState.phase == .running && !isPaused
         )
+
+        frameTick &+= 1
 
         if matchState.phase == .finished {
             soundPlayer.silenceEngines()
@@ -715,6 +771,44 @@ final class DogfightShellViewModel: ObservableObject {
         }
     }
 
+    private func makeFreshMatchModel() -> MatchModel {
+        var model = MatchModel()
+        model.combatModel.flightModel.config.gravity = 180
+        model.combatModel.config.bulletSpeed = 500
+        model.combatModel.config.fireCooldown = 0.1
+        model.combatModel.config.respawnDelayLower = 0.7
+        model.combatModel.config.respawnDelayUpper = 0.7
+        model.config.victoryMode = selectedVictoryMode
+        model.config.minPlayersToStart = 2
+        model.config.timeLimit = 180
+        return model
+    }
+
+    private func makeInitialMatchState(assignments: [Int: ControlAssignment], timeLimit: Double) -> MatchState {
+        let seats = [
+            MatchSeat(playerID: 0, displayName: "Blue", isActive: assignments[0]?.isActive ?? false, isReady: false),
+            MatchSeat(playerID: 1, displayName: "Orange", isActive: assignments[1]?.isActive ?? false, isReady: false),
+            MatchSeat(playerID: 2, displayName: "Green", isActive: assignments[2]?.isActive ?? false, isReady: false),
+            MatchSeat(playerID: 3, displayName: "Purple", isActive: assignments[3]?.isActive ?? false, isReady: false)
+        ]
+        let originalModel = FlightModelOriginal()
+        let originalFlights = (0..<4).map { FlightModelOriginal.runwayState(playerID: $0) }
+        let planes = originalFlights.enumerated().map { index, originalFlight in
+            CombatPlaneState(
+                playerID: index,
+                flight: originalModel.toFlightState(originalFlight),
+                originalFlight: originalFlight,
+                phase: .runway
+            )
+        }
+        return MatchState(
+            seats: seats,
+            combat: CombatState(planes: planes),
+            phase: .waiting,
+            timeRemaining: timeLimit
+        )
+    }
+
     private func readyActiveSeats() {
         guard matchState.phase == .waiting else { return }
         matchStats.removeAll()
@@ -724,7 +818,8 @@ final class DogfightShellViewModel: ObservableObject {
         matchModel.config.killLimit = 10
         matchModel.config.timeLimit = 180
         matchModel.combatModel.config.startingLives = selectedArenaTwist == .suddenDeath ? 1 : 10
-        matchModel.combatModel.config.crosswindFixedPerTick = selectedArenaTwist == .crosswind ? -8 : 0
+        // -48 fixed-point units/tick ≈ -18.75 px/s leftward airborne push (clearly felt headwind/tailwind).
+        matchModel.combatModel.config.crosswindFixedPerTick = selectedArenaTwist == .crosswind ? -48 : 0
         matchState.timeRemaining = matchModel.config.timeLimit
         for index in matchState.seats.indices {
             matchState.seats[index].isReady = matchState.seats[index].isActive
@@ -738,25 +833,14 @@ final class DogfightShellViewModel: ObservableObject {
         effects.reset()
         matchStats.removeAll()
         matchAwards.removeAll()
-        let keptMode = selectedVictoryMode
-        let keptTheme = selectedSkyTheme
-        let keptTwist = selectedArenaTwist
-        let keptWins = sessionWins
-        let fresh = DogfightShellViewModel()
-        matchState = fresh.matchState
-        showingTitleScreen = fresh.showingTitleScreen
-        selectedVictoryMode = keptMode
-        selectedSkyTheme = keptTheme
-        selectedArenaTwist = keptTwist
-        sessionWins = keptWins
-        matchModel = fresh.matchModel
-        matchModel.config.victoryMode = keptMode
-        matchState.timeRemaining = matchModel.config.timeLimit
-        pressedKeys = fresh.pressedKeys
-        controlAssignments = fresh.controlAssignments
+        matchModel = makeFreshMatchModel()
+        matchState = makeInitialMatchState(assignments: controlAssignments, timeLimit: matchModel.config.timeLimit)
+        showingTitleScreen = false
+        pressedKeys.removeAll()
         isPaused = false
         simulationAccumulator = 0
-        lastTickTime = nil
+        lastTickTime = Date()
+        frameTick &+= 1
         start()
     }
 
@@ -803,6 +887,7 @@ struct DogfightShellView: View {
                     header
                     Divider()
                     GeometryReader { proxy in
+                        let _ = viewModel.frameTick
                         Canvas { context, size in
                             drawArena(in: context, size: size)
                         }
@@ -820,8 +905,6 @@ struct DogfightShellView: View {
                     footer
                 }
             }
-            KeyCaptureView(viewModel: viewModel)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .toolbar {
             Button(viewModel.isMuted ? "Unmute" : "Mute") {
@@ -920,7 +1003,8 @@ struct DogfightShellView: View {
     }
 
     private var footer: some View {
-        GeometryReader { proxy in
+        let _ = viewModel.frameTick
+        return GeometryReader { proxy in
             let values = viewModel.selectedVictoryMode == .livesElimination
                 ? viewModel.lives()
                 : viewModel.scores()
@@ -1170,6 +1254,22 @@ struct DogfightShellView: View {
             ctx.stroke(streak, with: .color(streakColor), lineWidth: theme.brightTracers ? 2.6 : 2)
             let bulletPath = Path(ellipseIn: CGRect(x: point.x - 2.2, y: point.y - 2.2, width: 4.4, height: 4.4))
             ctx.fill(bulletPath, with: .color(Color(red: 1.0, green: 0.9, blue: 0.42)))
+        }
+
+        // Subtle leftward wind streaks when Crosswind twist is active.
+        if viewModel.selectedArenaTwist == .crosswind {
+            let phase = viewModel.pulsePhase
+            for i in 0..<10 {
+                let speed = 0.28 + Double(i % 4) * 0.08
+                let rawX = (Double(i) * 0.17 - phase * speed).truncatingRemainder(dividingBy: 1.0)
+                let normX = rawX < 0 ? rawX + 1.0 : rawX
+                let y = size.height * (0.12 + Double((i * 19) % 62) / 100.0)
+                let x = size.width * normX
+                var streak = Path()
+                streak.move(to: CGPoint(x: x + 28, y: y))
+                streak.addLine(to: CGPoint(x: x, y: y))
+                ctx.stroke(streak, with: .color(Color.white.opacity(0.22)), lineWidth: 1.5)
+            }
         }
 
         // Clouds drawn last so they occlude planes and bullets.
@@ -1462,78 +1562,8 @@ struct DogfightShellView: View {
     }
 }
 
-struct KeyCaptureView: NSViewRepresentable {
-    let viewModel: DogfightShellViewModel
-
-    func makeNSView(context: Context) -> KeyCaptureNSView {
-        let view = KeyCaptureNSView()
-        view.viewModel = viewModel
-        return view
-    }
-
-    func updateNSView(_ nsView: KeyCaptureNSView, context: Context) {
-        nsView.viewModel = viewModel
-        DispatchQueue.main.async {
-            nsView.window?.makeFirstResponder(nsView)
-        }
-    }
-}
-
 private extension Set where Element == UInt16 {
     func hasAny(in values: Set<UInt16>) -> Bool {
         !isDisjoint(with: values)
-    }
-}
-
-final class KeyCaptureNSView: NSView {
-    weak var viewModel: DogfightShellViewModel?
-
-    override var acceptsFirstResponder: Bool {
-        true
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        NotificationCenter.default.removeObserver(
-            self,
-            name: NSWindow.didResignKeyNotification,
-            object: nil
-        )
-
-        guard let window else { return }
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(windowDidResignKey),
-            name: NSWindow.didResignKeyNotification,
-            object: window
-        )
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(windowDidResignKey),
-            name: NSWindow.willEnterFullScreenNotification,
-            object: window
-        )
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(windowDidResignKey),
-            name: NSWindow.didExitFullScreenNotification,
-            object: window
-        )
-    }
-
-    @objc private func windowDidResignKey(_ notification: Notification) {
-        viewModel?.releaseAllKeys()
-    }
-
-    override func keyDown(with event: NSEvent) {
-        viewModel?.keyDown(with: event)
-    }
-
-    override func keyUp(with event: NSEvent) {
-        viewModel?.keyUp(with: event)
-    }
-
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        nil
     }
 }

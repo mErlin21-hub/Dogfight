@@ -31,7 +31,7 @@ From the repository root:
 
 ```sh
 tools/build_macos_app.sh
-open "$HOME/Applications/Dogfight Arena 0.3.0.app"
+open "$HOME/Applications/Dogfight Arena 0.3.1.app"
 ```
 
 The builder creates a release-mode, ad-hoc signed app in `~/Applications` and a portable ZIP in the repository's `dist/` directory, both named with the current repository version. It refuses to replace either artifact. Set `DOGFIGHT_APP_DIR` to choose another non-iCloud app location. The ZIP remains stable inside an iCloud-backed workspace, where Finder metadata can invalidate a bare signed app.

@@ -183,6 +183,17 @@ final class CleanRoomSoundPlayer {
         }
     }
 
+    func stop() {
+        silenceEngines()
+        for player in sfxPlayers {
+            player.stop()
+        }
+        for player in enginePlayers {
+            player.stop()
+        }
+        audioEngine.stop()
+    }
+
     private func isEngineRunning(for plane: CombatPlaneState) -> Bool {
         guard plane.isAlive, let mode = plane.originalFlight?.mode else { return false }
         return mode == .runway || mode == .flight
