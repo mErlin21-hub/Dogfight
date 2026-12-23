@@ -68,12 +68,15 @@ This writes procedural 16-bit 22,050 Hz mono replacement WAV files into
 `PhysicsPrototype/Sources/DogfightMacShell/Resources/Audio/`. The generator uses
 the recovered original roles and approximate durations as reference only:
 
-- `dfx_engine_loop.wav`: seamless loopable biplane prop engine hum (4 independent `AVAudioEngine` channels pitch-tracked to `0x27c - (speed >> 1)`).
+- `dfx_engine_loop.wav` / `dfx_engine_0..3.wav`: seamless loopable biplane prop engine hums with 4 distinct per-player harmonic timbres (stereo-panned `AVAudioEngine` channels pitch-tracked to `0x27c - (speed >> 1)`).
 - `dfx_launch.wav`: runway/pre-launch arming cue.
 - `dfx_shot.wav`: projectile fire cue.
 - `dfx_recovery.wav`: stall/recovery sputter cue (engine cuts silent in stall).
 - `dfx_engine_restart.wav`: engine-catch cue on recovery exit.
 - `dfx_crash.wav`: crash/explosion cue.
+- `dfx_hangar_clang.wav`: metallic hangar-impact crunch cue.
+- `dfx_midair_crunch.wav`: heavy double-boom mid-air collision cue.
+- `dfx_last_life.wav`: tense two-note sting when dropping to 1 life.
 - `dfx_cue.wav`: start and `GAME OVER` winner fanfare cue.
 
 The Mac shell also uses clean-room vector drawing for the biplanes, projectiles,

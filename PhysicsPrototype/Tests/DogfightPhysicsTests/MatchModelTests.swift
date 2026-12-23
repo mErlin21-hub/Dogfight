@@ -767,4 +767,82 @@ final class MatchModelTests: XCTestCase {
         XCTAssertEqual(result.state.phase, .finished)
         XCTAssertEqual(result.state.winnerPlayerID, 0) // highest score wins
     }
+
+    // MARK: - Arena twists and post-match awards
+
+    func testCrosswindTwistDriftsAirbornePlanesWithoutMovingRunwayPlanes() {
+        var combatModel = CombatModel()
+        combatModel.config.crosswindFixedPerTick = -8
+        let originalModel = FlightModelOriginal()
+
+        let flyingStart = FlightOriginalState(
+            x: 0x7000,
+            y: 0x5000,
+            speed: 0,
+            heading: 0x60,
+            mode: .flight
+        )
+        let runwayStart = FlightModelOriginal.runwayState(playerID: 0)
+        let state = CombatState(planes: [
+            CombatPlaneState(
+                playerID: 0,
+                flight: originalModel.toFlightState(flyingStart),
+                originalFlight: flyingStart,
+                phase: .flying
+            ),
+            CombatPlaneState(
+                playerID: 1,
+                flight: originalModel.toFlightState(runwayStart),
+                originalFlight: runwayStart,
+                phase: .runway
+            )
+        ])
+
+        let result = combatModel.step(state: state, inputs: [:], deltaTime: 1.0 / 50.0)
+
+        XCTAssertEqual(result.state.planes[0].originalFlight?.x, 0x7000 - 8)
+        XCTAssertEqual(result.state.planes[1].originalFlight?.x, runwayStart.x)
+    }
+
+    func testSuddenDeathTwistEliminatesAfterSingleHit() {
+        var matchModel = MatchModel()
+        matchModel.config.victoryMode = .livesElimination
+        matchModel.combatModel.config.startingLives = 1
+        let seats = [
+            MatchSeat(playerID: 0, displayName: "Blue", isActive: true, isReady: true),
+            MatchSeat(playerID: 1, displayName: "Orange", isActive: true, isReady: true)
+        ]
+        let planes = [
+            CombatPlaneState(playerID: 0, flight: FlightState(position: Vector2(x: 300, y: 400)), phase: .flying),
+            CombatPlaneState(playerID: 1, flight: FlightState(position: Vector2(x: 700, y: 400)), phase: .flying)
+        ]
+        var state = MatchState(seats: seats, combat: CombatState(planes: planes), phase: .waiting)
+        let startResult = matchModel.step(state: state, inputs: [:], deltaTime: 1.0 / 50.0)
+        state = startResult.state
+        XCTAssertEqual(state.combat.planes[0].livesRemaining, 1)
+        XCTAssertEqual(state.combat.planes[1].livesRemaining, 1)
+
+        state.combat.bullets = [CombatBullet(ownerID: 0, position: Vector2(x: 700, y: 400), velocity: .zero)]
+        let endResult = matchModel.step(state: state, inputs: [:], deltaTime: 1.0 / 50.0)
+
+        XCTAssertTrue(endResult.finished)
+        XCTAssertEqual(endResult.state.winnerPlayerID, 0)
+        XCTAssertEqual(endResult.state.combat.planes[1].livesRemaining, 0)
+    }
+
+    func testMatchAwardComputationSelectsTopAceAndGravitysFriend() {
+        let stats: [Int: MatchPlayerStats] = [
+            0: MatchPlayerStats(shotsFired: 10, bulletKills: 5, midAirCollisions: 0, environmentCrashes: 1, stalls: 1),
+            1: MatchPlayerStats(shotsFired: 6, bulletKills: 1, midAirCollisions: 2, environmentCrashes: 4, stalls: 3)
+        ]
+        let awards = MatchModel.computeAwards(stats: stats, activePlayerIDs: [0, 1])
+
+        XCTAssertEqual(awards.count, 3)
+        XCTAssertEqual(awards[0].title, "TOP ACE")
+        XCTAssertEqual(awards[0].playerID, 0)
+        XCTAssertEqual(awards[1].title, "SHARPSHOOTER")
+        XCTAssertEqual(awards[1].playerID, 0)
+        XCTAssertEqual(awards[2].title, "KAMIKAZE")
+        XCTAssertEqual(awards[2].playerID, 1)
+    }
 }

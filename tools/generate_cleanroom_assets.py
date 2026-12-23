@@ -59,17 +59,23 @@ def envelope(index: int, total: int, attack: float = 0.02, decay_power: float = 
     return attack_gain * decay_gain
 
 
-def engine_loop() -> list[float]:
-    """Seamless 32-cycle warm biplane engine loop (55.125 Hz, zero click on wrap)."""
+def engine_timbre(
+    harmonics: tuple[tuple[float, float], ...],
+    drive: float,
+    cutoff_hz: float,
+    flutter_cycles: float,
+    seed: int,
+    air_mix: float = 0.20,
+) -> list[float]:
+    """Seamless 32-cycle biplane engine loop with custom harmonic voicing."""
     samples_per_cycle = 400
     cycles = 32
     total = samples_per_cycle * cycles
     f0 = SAMPLE_RATE / samples_per_cycle  # 55.125 Hz exact integer period
-    rng = random.Random(0xE4614E)
+    rng = random.Random(seed)
 
     raw_noise = [rng.random() * 2.0 - 1.0 for _ in range(total)]
     air = lowpass(raw_noise, 480.0)
-    # Crossfade noise tail into head for a seamless loop.
     fade = 600
     for i in range(fade):
         t = i / fade
@@ -79,21 +85,17 @@ def engine_loop() -> list[float]:
     for i in range(total):
         t = i / SAMPLE_RATE
         phase = 2.0 * math.pi * f0 * t
-        # Piston firing harmonics (warm, slightly brassy prop hum).
-        piston = (
-            math.sin(phase) * 0.48
-            + math.sin(phase * 2.0) * 0.30
-            + math.sin(phase * 3.0) * 0.16
-            + math.sin(phase * 4.0) * 0.10
-            + math.sin(phase * 6.0) * 0.05
-        )
-        # Soft saturation for mild vintage grit.
-        piston = math.tanh(piston * 1.45)
-        # Exact-cycle propeller blade flutter (8 cycles per loop = 13.78 Hz).
-        blade_am = 0.80 + 0.20 * math.sin(2.0 * math.pi * (8.0 / total) * i)
-        values.append(piston * blade_am + air[i] * 0.22)
+        piston = sum(math.sin(phase * mult) * amp for mult, amp in harmonics)
+        piston = math.tanh(piston * drive)
+        blade_am = 0.80 + 0.20 * math.sin(2.0 * math.pi * (flutter_cycles / total) * i)
+        values.append(piston * blade_am + air[i] * air_mix)
 
-    return normalize(lowpass(values, 920.0), peak=0.72)
+    return normalize(lowpass(values, cutoff_hz), peak=0.72)
+
+
+def engine_loop() -> list[float]:
+    """Default warm rotary biplane engine loop."""
+    return engine_timbre(((1.0, 0.48), (2.0, 0.30), (3.0, 0.16), (4.0, 0.10), (6.0, 0.05)), 1.45, 920.0, 8.0, 0xE4614E)
 
 
 def shot() -> list[float]:
@@ -109,7 +111,6 @@ def shot() -> list[float]:
         phase += 2.0 * math.pi * frequency / SAMPLE_RATE
         pop = math.tanh(math.sin(phase) * 1.8) * ((1.0 - progress) ** 3.2)
         crack = noise[i] * ((1.0 - progress) ** 2.4)
-        # Subtle twin-breech rattle in first 160 ms.
         rattle = 1.0
         if progress < 0.32:
             rattle = 0.68 + 0.32 * (1.0 if (i // 520) % 2 == 0 else 0.0)
@@ -149,7 +150,6 @@ def recovery() -> list[float]:
         wobble = math.sin(progress * math.pi * 7.5) * 28.0 * (1.0 - progress)
         phase += 2.0 * math.pi * (sag + wobble) / SAMPLE_RATE
         body = math.tanh((math.sin(phase) * 0.55 + math.sin(phase * 0.5) * 0.35) * 1.4)
-        # Irregular coughs/cutouts.
         cough = 0.25 if ((i // 1_450) % 4 == 1 and progress > 0.15) else 1.0
         gain = envelope(i, total, attack=0.02, decay_power=0.95)
         values.append((body * cough * 0.72 + wind[i] * 0.38) * gain)
@@ -193,6 +193,65 @@ def crash() -> list[float]:
     return normalize(lowpass(values, 2_600.0), peak=0.92)
 
 
+def hangar_clang() -> list[float]:
+    """Metallic roof clang + crunch explosion (~0.95 s)."""
+    total = int(SAMPLE_RATE * 0.95)
+    rng = random.Random(0x4A4642)
+    noise = lowpass([rng.random() * 2.0 - 1.0 for _ in range(total)], 2_800.0)
+    freqs = (312.0, 587.0, 845.0, 1_290.0)
+    values: list[float] = []
+    for i in range(total):
+        t = i / SAMPLE_RATE
+        progress = i / total
+        clang = sum(math.sin(2.0 * math.pi * f * t) * math.exp(-t * (4.5 + idx * 1.8)) for idx, f in enumerate(freqs)) * 0.28
+        thud = math.tanh(math.sin(2.0 * math.pi * (95.0 - 52.0 * progress) * t) * 1.9) * ((1.0 - progress) ** 1.8)
+        debris = noise[i] * ((1.0 - progress) ** 2.2)
+        gain = envelope(i, total, attack=0.002, decay_power=0.8)
+        values.append((clang + thud * 0.60 + debris * 0.52) * gain)
+    return normalize(lowpass(values, 3_400.0), peak=0.90)
+
+
+def midair_crunch() -> list[float]:
+    """Sharp wood/metal snap + heavy double boom (~1.25 s)."""
+    total = int(SAMPLE_RATE * 1.25)
+    rng = random.Random(0xC0111D)
+    raw = [rng.random() * 2.0 - 1.0 for _ in range(total)]
+    snap_noise = lowpass(raw, 3_400.0)
+    boom_noise = lowpass(raw, 520.0)
+    values: list[float] = []
+    phase = 0.0
+    for i in range(total):
+        t = i / SAMPLE_RATE
+        progress = i / total
+        freq = 128.0 * ((1.0 - progress) ** 1.5) + 32.0
+        phase += 2.0 * math.pi * freq / SAMPLE_RATE
+        snap = snap_noise[i] * math.exp(-t * 14.0) * 0.95
+        second_hit = math.exp(-((t - 0.14) * 16.0) ** 2) * 0.75
+        boom = math.tanh(math.sin(phase) * 2.0) * ((1.0 - progress) ** 1.4) * (0.68 + second_hit * 0.5)
+        roar = boom_noise[i] * ((1.0 - progress) ** 1.05) * (0.7 + second_hit * 0.4)
+        values.append((snap + boom * 0.75 + roar * 0.65) * envelope(i, total, attack=0.001, decay_power=0.5))
+    return normalize(lowpass(values, 3_200.0), peak=0.94)
+
+
+def last_life() -> list[float]:
+    """Tense two-note brass/synth warning sting (~0.48 s)."""
+    total = int(SAMPLE_RATE * 0.48)
+    values: list[float] = []
+    phase = 0.0
+    for i in range(total):
+        progress = i / total
+        freq = 392.0 if progress < 0.44 else 311.13  # G4 -> Eb4
+        phase += 2.0 * math.pi * freq / SAMPLE_RATE
+        tone = math.tanh(math.sin(phase) * 1.4) * 0.65 + math.sin(phase * 2.0) * 0.25
+        env = 1.0
+        if progress < 0.04:
+            env = progress / 0.04
+        elif progress > 0.44:
+            env = max(0.0, 1.0 - (progress - 0.44) / 0.56) ** 1.2
+        values.append(tone * env)
+    return normalize(lowpass(values, 2_100.0), peak=0.76)
+
+
 def cue() -> list[float]:
     """Clean retro arcade start / victory fanfare (~2.25 s)."""
     total = int(SAMPLE_RATE * 2.25)
@@ -231,11 +290,18 @@ def cue() -> list[float]:
 def main() -> int:
     assets = {
         "dfx_engine_loop.wav": engine_loop(),
+        "dfx_engine_0.wav": engine_timbre(((1.0, 0.52), (2.0, 0.30), (3.0, 0.14)), 1.38, 860.0, 8.0, 0xE000),
+        "dfx_engine_1.wav": engine_timbre(((1.0, 0.46), (2.0, 0.28), (4.0, 0.18), (0.5, 0.16)), 1.60, 960.0, 6.0, 0xE111, 0.24),
+        "dfx_engine_2.wav": engine_timbre(((2.0, 0.42), (3.0, 0.28), (5.0, 0.14), (1.0, 0.24)), 1.42, 1_150.0, 10.0, 0xE222, 0.18),
+        "dfx_engine_3.wav": engine_timbre(((1.0, 0.40), (3.0, 0.30), (5.0, 0.16), (6.0, 0.10)), 1.55, 1_050.0, 12.0, 0xE333, 0.22),
         "dfx_shot.wav": shot(),
         "dfx_launch.wav": launch(),
         "dfx_recovery.wav": recovery(),
         "dfx_engine_restart.wav": engine_restart(),
         "dfx_crash.wav": crash(),
+        "dfx_hangar_clang.wav": hangar_clang(),
+        "dfx_midair_crunch.wav": midair_crunch(),
+        "dfx_last_life.wav": last_life(),
         "dfx_cue.wav": cue(),
     }
     for filename, samples in assets.items():

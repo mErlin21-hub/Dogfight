@@ -25,6 +25,8 @@ public struct CombatConfig: Sendable {
     public var safeSpawnDistance: Double = 180
     public var respawnAttempts: Int = 24
     public var startingLives: Int = 10
+    /// Optional crosswind drift in original fixed-point X units per 50 Hz tick (0 = Classic Parity).
+    public var crosswindFixedPerTick: Int = 0
 
     public init() {}
 }
@@ -421,6 +423,9 @@ public struct CombatModel: Sendable {
             environmentCollisionMask: hangarMask
         )
         var stepped = result.state
+        if config.crosswindFixedPerTick != 0 && (stepped.mode == .flight || stepped.mode == .recovery) {
+            stepped.x += config.crosswindFixedPerTick
+        }
         stepped.x = originalFlightModel.wrapWorldX(stepped.x)
         plane.originalFlight = stepped
         plane.flight = originalFlightModel.toFlightState(stepped)

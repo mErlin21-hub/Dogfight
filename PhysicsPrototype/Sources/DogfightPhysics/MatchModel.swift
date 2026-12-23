@@ -14,6 +14,54 @@ public struct MatchSeat: Equatable, Sendable {
     }
 }
 
+public enum ArenaTwist: String, CaseIterable, Equatable, Sendable {
+    case classicParity
+    case suddenDeath
+    case crosswind
+
+    public var label: String {
+        switch self {
+        case .classicParity: return "CLASSIC PARITY"
+        case .suddenDeath: return "SUDDEN DEATH (1 LIFE)"
+        case .crosswind: return "CROSSWIND"
+        }
+    }
+}
+
+public struct MatchPlayerStats: Equatable, Sendable {
+    public var shotsFired: Int
+    public var bulletKills: Int
+    public var midAirCollisions: Int
+    public var environmentCrashes: Int
+    public var stalls: Int
+
+    public init(
+        shotsFired: Int = 0,
+        bulletKills: Int = 0,
+        midAirCollisions: Int = 0,
+        environmentCrashes: Int = 0,
+        stalls: Int = 0
+    ) {
+        self.shotsFired = shotsFired
+        self.bulletKills = bulletKills
+        self.midAirCollisions = midAirCollisions
+        self.environmentCrashes = environmentCrashes
+        self.stalls = stalls
+    }
+}
+
+public struct MatchAward: Equatable, Sendable {
+    public var title: String
+    public var playerID: Int
+    public var detail: String
+
+    public init(title: String, playerID: Int, detail: String) {
+        self.title = title
+        self.playerID = playerID
+        self.detail = detail
+    }
+}
+
 public struct MatchConfig: Sendable {
     public enum VictoryMode: String, Sendable {
         case livesElimination
@@ -191,5 +239,46 @@ public struct MatchModel: Sendable {
             return $0.score > $1.score
         }
         return best.first?.playerID
+    }
+
+    public static func computeAwards(stats: [Int: MatchPlayerStats], activePlayerIDs: Set<Int>) -> [MatchAward] {
+        let candidates = activePlayerIDs.sorted().map { ($0, stats[$0] ?? MatchPlayerStats()) }
+        var awards: [MatchAward] = []
+
+        if let best = candidates.filter({ $0.1.bulletKills >= 1 }).max(by: {
+            $0.1.bulletKills == $1.1.bulletKills ? $0.0 > $1.0 : $0.1.bulletKills < $1.1.bulletKills
+        }) {
+            let label = best.1.bulletKills == 1 ? "KILL" : "KILLS"
+            awards.append(MatchAward(title: "TOP ACE", playerID: best.0, detail: "\(best.1.bulletKills) \(label)"))
+        }
+
+        if let best = candidates.filter({ $0.1.shotsFired >= 4 && $0.1.bulletKills >= 1 }).max(by: { lhs, rhs in
+            let la = Double(lhs.1.bulletKills) / Double(lhs.1.shotsFired)
+            let ra = Double(rhs.1.bulletKills) / Double(rhs.1.shotsFired)
+            return la == ra ? lhs.0 > rhs.0 : la < ra
+        }) {
+            let pct = Int((Double(best.1.bulletKills) / Double(best.1.shotsFired) * 100.0).rounded())
+            awards.append(MatchAward(title: "SHARPSHOOTER", playerID: best.0, detail: "\(pct)% HIT"))
+        }
+
+        if let best = candidates.filter({ $0.1.midAirCollisions >= 1 }).max(by: {
+            $0.1.midAirCollisions == $1.1.midAirCollisions ? $0.0 > $1.0 : $0.1.midAirCollisions < $1.1.midAirCollisions
+        }) {
+            awards.append(MatchAward(title: "KAMIKAZE", playerID: best.0, detail: "\(best.1.midAirCollisions) MID-AIR"))
+        }
+
+        if let best = candidates.filter({ $0.1.environmentCrashes >= 2 }).max(by: {
+            $0.1.environmentCrashes == $1.1.environmentCrashes ? $0.0 > $1.0 : $0.1.environmentCrashes < $1.1.environmentCrashes
+        }) {
+            awards.append(MatchAward(title: "GRAVITY'S FRIEND", playerID: best.0, detail: "\(best.1.environmentCrashes) CRASHES"))
+        }
+
+        if let best = candidates.filter({ $0.1.stalls >= 2 }).max(by: {
+            $0.1.stalls == $1.1.stalls ? $0.0 > $1.0 : $0.1.stalls < $1.1.stalls
+        }) {
+            awards.append(MatchAward(title: "STALL KING", playerID: best.0, detail: "\(best.1.stalls) STALLS"))
+        }
+
+        return Array(awards.prefix(3))
     }
 }
