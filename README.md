@@ -7,12 +7,13 @@ Clean-room remake of the Dogfight-style local multiplayer biplane combat brief.
 - Reference ADF unpacked and mined for tuning clues.
 - Playable macOS original-parity prototype lives in `PhysicsPrototype/`.
 - The recovered 50 Hz runway, flight, recovery, projectile, explosion, life, and match flow is integrated with keyboard and game-controller seat assignment.
-- Projectiles have finite travel range and are removed at the ground/vertical arena edges instead of wrapping vertically.
+- Original-flight projectiles follow recovered `0x00c4f710`/`0x00c4fc94` rules: unshifted `0x00C0` nose offset, non-wrapping edge cleanup on the `336 × 256` Bitplane-5 coordinate space (`0xA780 × 0x6F80`). Legacy bullets retain finite travel range and vertical-edge cleanup.
+- Bitplane-5 collision layout is recovered (`CLXCON = 0x0410`): the three hangars are solid obstacles during gameplay, while hills, stars, and drifting clouds are non-colliding.
 - Runway departure speed and fullscreen input timing are normalized so resizing or waiting cannot grant a persistent speed advantage.
 - Airborne planes collide with each other, destroying both without awarding a kill score; runway overlap remains safe.
 - Headless 4-player stress tests cover match stability to conclusion, run-to-run determinism, and safe-distance air respawns; legacy respawns now stay above terrain so bullets cannot vanish on spawn.
 - The Mac shell opens on a clean-room Amiga-inspired title screen crediting Dan Rhodes and the 1994 original before pilot assignment.
-- The Mac shell uses a clean-room low-resolution sky, terrain, detailed replacement aircraft, cloud, and HUD treatment informed by public v1.2B references.
+- The Mac shell uses a clean-room 26-band copper sky palette, 64 upper-sky stars, `#75fb4c` ground, three gameplay hangars, leftward mid-sky clouds, proportional `16/336` aircraft sizing, and HUD counters aligned to the measured FS-UAE v1.2B capture.
 - Bundled clean-room 8-bit mono effects match recovered Paula sample durations; the original samples are not distributed.
 - A short generated engine-catch cue confirms the transition from stall recovery back to normal flight.
 - `tools/build_macos_app.sh` installs an ad-hoc signed Finder-launchable app in `~/Applications` and writes a portable ZIP to `dist/` without replacing an existing build.

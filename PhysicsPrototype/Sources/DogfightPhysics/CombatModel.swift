@@ -86,6 +86,7 @@ public struct CombatBullet: Equatable, Sendable {
     public var age: Double
     public var distanceTraveled: Double
     public var isAlive: Bool
+    public var originalProjectile: FlightOriginalProjectile?
 
     public init(
         ownerID: Int,
@@ -93,7 +94,8 @@ public struct CombatBullet: Equatable, Sendable {
         velocity: Vector2,
         age: Double = 0,
         distanceTraveled: Double = 0,
-        isAlive: Bool = true
+        isAlive: Bool = true,
+        originalProjectile: FlightOriginalProjectile? = nil
     ) {
         self.ownerID = ownerID
         self.position = position
@@ -101,6 +103,7 @@ public struct CombatBullet: Equatable, Sendable {
         self.age = age
         self.distanceTraveled = distanceTraveled
         self.isAlive = isAlive
+        self.originalProjectile = originalProjectile
     }
 }
 
@@ -170,7 +173,8 @@ public struct CombatModel: Sendable {
                             CombatBullet(
                                 ownerID: plane.playerID,
                                 position: mappedProjectile.position,
-                                velocity: mappedProjectile.velocity
+                                velocity: mappedProjectile.velocity,
+                                originalProjectile: projectile
                             )
                         )
                         bulletsFired += 1
@@ -232,13 +236,24 @@ public struct CombatModel: Sendable {
             let displacement = bullet.velocity * dt
             bullet.age += dt
             bullet.distanceTraveled += displacement.length
-            bullet.position = bullet.position + displacement
-            bullet.position = wrapHorizontally(position: bullet.position)
-            if bullet.age >= config.bulletLifetime
-                || bullet.distanceTraveled >= config.bulletRange
-                || bullet.position.y <= flightModel.config.groundAltitude
-                || bullet.position.y >= config.arenaBounds.y {
-                bullet.isAlive = false
+            if let orig = bullet.originalProjectile {
+                if let stepped = originalFlightModel.stepProjectile(orig) {
+                    let mapped = originalFlightModel.toFlightProjectile(stepped)
+                    bullet.originalProjectile = stepped
+                    bullet.position = mapped.position
+                    bullet.velocity = mapped.velocity
+                } else {
+                    bullet.isAlive = false
+                }
+            } else {
+                bullet.position = bullet.position + displacement
+                bullet.position = wrapHorizontally(position: bullet.position)
+                if bullet.age >= config.bulletLifetime
+                    || bullet.distanceTraveled >= config.bulletRange
+                    || bullet.position.y <= flightModel.config.groundAltitude
+                    || bullet.position.y >= config.arenaBounds.y {
+                    bullet.isAlive = false
+                }
             }
             next.bullets[index] = bullet
         }
@@ -397,14 +412,19 @@ public struct CombatModel: Sendable {
         let actionAvailable = originalState.mode == .prelaunch
             || originalState.mode == .runway
             || projectileSlotAvailable
+        let hangarMask = originalFlightModel.overlapsHangar(originalState)
+            ? FlightModelOriginal.playfield1CollisionBit(playerID: plane.playerID)
+            : 0
         let result = originalFlightModel.step(
             state: sync(originalState, livesRemaining: plane.livesRemaining),
             input: FlightOriginalInput(turnControl: turnControl, thrustPressed: actionPressed && actionAvailable),
-            environmentCollisionMask: 0
+            environmentCollisionMask: hangarMask
         )
-        plane.originalFlight = result.state
-        plane.flight = originalFlightModel.toFlightState(result.state)
-        plane.livesRemaining = result.state.livesRemaining
+        var stepped = result.state
+        stepped.x = originalFlightModel.wrapWorldX(stepped.x)
+        plane.originalFlight = stepped
+        plane.flight = originalFlightModel.toFlightState(stepped)
+        plane.livesRemaining = stepped.livesRemaining
 
         switch result.state.mode {
         case .inactive:

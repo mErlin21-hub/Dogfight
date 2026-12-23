@@ -31,7 +31,7 @@ From the repository root:
 
 ```sh
 tools/build_macos_app.sh
-open "$HOME/Applications/Dogfight Arena 0.2.9.app"
+open "$HOME/Applications/Dogfight Arena 0.2.11.app"
 ```
 
 The builder creates a release-mode, ad-hoc signed app in `~/Applications` and a portable ZIP in the repository's `dist/` directory, both named with the current repository version. It refuses to replace either artifact. Set `DOGFIGHT_APP_DIR` to choose another non-iCloud app location. The ZIP remains stable inside an iCloud-backed workspace, where Finder metadata can invalidate a bare signed app.
@@ -54,5 +54,5 @@ Successful stall recovery plays a short clean-room engine-catch cue as the plane
 - Micro controller: d-pad rotates; A or X performs the parity action.
 
 The parity flight model uses the original one-button behavior: action starts runway acceleration and fires once airborne.
-Shots wrap horizontally with the arena, but have a finite travel range and stop at the ground or vertical arena edge. Entering or leaving fullscreen clears held input and simulation backlog. Turning off the runway normalizes departure speed to prevent delayed launch from creating a persistent speed advantage.
+Original-flight shots follow the recovered non-wrapping `336 × 256` Bitplane-5 bounds (`0xA780 × 0x6F80`) with unshifted `0x00C0` nose clearance; legacy bullets wrap horizontally with a finite travel range. The three Bitplane-5 hangars are solid obstacles, while hills, stars, and leftward mid-sky clouds do not collide. Entering or leaving fullscreen clears held input and simulation backlog. Turning off the runway normalizes departure speed to prevent delayed launch from creating a persistent speed advantage.
 Airborne planes destroy each other on contact without awarding either player a score. Planes on the runway do not collide.

@@ -94,17 +94,55 @@ public struct FlightOriginalProjectile: Equatable, Sendable {
     public var y: Int
     public var vx: Int
     public var vy: Int
+
+    public init(x: Int, y: Int, vx: Int, vy: Int) {
+        self.x = x
+        self.y = y
+        self.vx = vx
+        self.vy = vy
+    }
+}
+
+public struct FlightOriginalRect: Equatable, Sendable {
+    public var minX: Int
+    public var maxX: Int
+    public var minY: Int
+    public var maxY: Int
+
+    public init(minX: Int, maxX: Int, minY: Int, maxY: Int) {
+        self.minX = minX
+        self.maxX = maxX
+        self.minY = minY
+        self.maxY = maxY
+    }
 }
 
 public struct FlightModelOriginal: Sendable {
     public static let worldXMin = 0x3700
-    public static let worldXMax = 0xD280
+    public static let worldXMax = 0xDF00
+    public static let worldXSpan = 0xA800
     public static let worldYMin = 0x1200
     public static let worldYMax = 0x8600
+    public static let screenWidthPixels = 336
+    public static let screenHeightPixels = 256
     public static let arenaWidth = 1920.0
     public static let arenaYMin = 90.0
     public static let arenaYMax = 990.0
+    public static let projectileHorizontalLimit = 0xA780
     public static let projectileVerticalLimit = 0x6F80
+    public static let planeSpriteHalfExtentFixed = 8 << 7
+
+    /// Three solid Bitplane-5 hangars drawn at 0x00c4ec3c..0x00c4ec9e (y = 222..237).
+    public static let hangarBounds: [FlightOriginalRect] = [
+        FlightOriginalRect(minX: 0, maxX: 16 << 7, minY: 222 << 7, maxY: 238 << 7),
+        FlightOriginalRect(minX: 152 << 7, maxX: 184 << 7, minY: 222 << 7, maxY: 238 << 7),
+        FlightOriginalRect(minX: 320 << 7, maxX: 336 << 7, minY: 222 << 7, maxY: 238 << 7)
+    ]
+
+    /// Per-plane +0x18 collision masks from 0x00c4f34e..0x00c4f3a8.
+    private static let collisionWords: [Int] = [0x0E22, 0x3244, 0x5488, 0x6910]
+    /// Per-plane Playfield 1 (Bitplane 5) vs sprite collision bits in CLXDAT.
+    private static let playfield1CollisionBits: [Int] = [0x0002, 0x0004, 0x0008, 0x0010]
 
     /// Heading table recovered at 0x00c502c2. Entries are signed pairs.
     private static let headingTable: [(dx: Int, dy: Int)] = [
@@ -118,6 +156,14 @@ public struct FlightModelOriginal: Sendable {
     private static let headingCycle = Double(headingTable.count * 16)
 
     public init() {}
+
+    public static func collisionWord(playerID: Int) -> Int {
+        collisionWords[playerID % collisionWords.count]
+    }
+
+    public static func playfield1CollisionBit(playerID: Int) -> Int {
+        playfield1CollisionBits[playerID % playfield1CollisionBits.count]
+    }
 
     public static func runwayState(playerID: Int, livesRemaining: Int = 10) -> FlightOriginalState {
         let starts: [(x: Int, heading: UInt8)] = [
@@ -137,9 +183,51 @@ public struct FlightModelOriginal: Sendable {
             turnInput: 0,
             fireLatch: false,
             counter: 0,
+            collisionWord: collisionWord(playerID: playerID),
             mode: .prelaunch,
             livesRemaining: livesRemaining
         )
+    }
+
+    /// Sprite horizontal wrap recovered at 0x00c4f682..0x00c4f6a6: wraps into [0x3700, 0xDF00).
+    public func wrapWorldX(_ x: Int) -> Int {
+        var wrapped = x
+        while wrapped < Self.worldXMin {
+            wrapped += Self.worldXSpan
+        }
+        while wrapped >= Self.worldXMax {
+            wrapped -= Self.worldXSpan
+        }
+        return wrapped
+    }
+
+    /// Checks whether a 16x16 plane sprite overlaps any of the three Bitplane-5 hangars.
+    public func overlapsHangar(_ state: FlightOriginalState) -> Bool {
+        let centerX = wrapWorldX(state.x) - Self.worldXMin
+        let centerY = state.y - Self.worldYMin
+        let half = Self.planeSpriteHalfExtentFixed
+        let planeMinX = centerX - half
+        let planeMaxX = centerX + half
+        let planeMinY = centerY - half
+        let planeMaxY = centerY + half
+
+        return Self.hangarBounds.contains { rect in
+            planeMinX < rect.maxX && planeMaxX > rect.minX
+                && planeMinY < rect.maxY && planeMaxY > rect.minY
+        }
+    }
+
+    /// Advances an original projectile per 0x00c4f710; returns nil on edge cleanup (no wrap).
+    public func stepProjectile(_ projectile: FlightOriginalProjectile) -> FlightOriginalProjectile? {
+        let nextX = projectile.x + projectile.vx
+        let nextY = projectile.y + projectile.vy
+        guard nextX > 0,
+              nextX < Self.projectileHorizontalLimit,
+              nextY >= 0,
+              nextY < Self.projectileVerticalLimit else {
+            return nil
+        }
+        return FlightOriginalProjectile(x: nextX, y: nextY, vx: projectile.vx, vy: projectile.vy)
     }
 
     public func step(
@@ -414,11 +502,15 @@ public struct FlightModelOriginal: Sendable {
 
         let projectileVx = (0x0400 * vector.dx) >> 4
         let projectileVy = (0x0400 * vector.dy) >> 4
-        let noseX = (0x00C0 * vector.dx) >> 4
-        let noseY = (0x00C0 * vector.dy) >> 4
-        let projectileX = state.x - Self.worldXMin + noseX
+        // 0x00c4fcea / 0x00c4fcf0 do NOT shift noseX / noseY right by 4 (12 px at |dx|=8).
+        let noseX = 0x00C0 * vector.dx
+        let noseY = 0x00C0 * vector.dy
+        let projectileX = wrapWorldX(state.x) - Self.worldXMin + noseX
         let projectileY = state.y - Self.worldYMin + noseY
-        guard projectileX != 0, projectileY < Self.projectileVerticalLimit else {
+        guard projectileX > 0,
+              projectileX < Self.projectileHorizontalLimit,
+              projectileY >= 0,
+              projectileY < Self.projectileVerticalLimit else {
             return nil
         }
 

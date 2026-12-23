@@ -59,7 +59,7 @@ else:
 return
 ```
 
-Swift status: represented by `FlightModelOriginal.runwayState(playerID:livesRemaining:)`, used both on shell start and original crash respawn. The returned mode is `.prelaunch`, matching the function pointer installed here.
+Swift status: represented by `FlightModelOriginal.runwayState(playerID:livesRemaining:)`, used both on shell start and original crash respawn. The returned mode is `.prelaunch`, matching the function pointer installed here. Also sets per-plane hardware collision words via `FlightModelOriginal.collisionWord(playerID:)`.
 
 ## Runway And Flight
 
@@ -150,7 +150,7 @@ if (heading >> 4) == 9 and (vy * 2) >= 0x0180:
 return
 ```
 
-Swift status: implemented. Physics X integration should not wrap here; any visual wrap must be a renderer concern if discovered later.
+Swift status: implemented. Physics X integration does not wrap inside `step(...)`; sprite horizontal wrapping into `[0x3700, 0xDF00)` occurs at frame commit (`0x00c4f66a`).
 
 ## Crash And Explosion
 
@@ -243,6 +243,71 @@ Swift status: should update X/Y without wrapping.
 
 ## Collision And Shot Spawn
 
+### `0x00c4f3c4` / `0x00c4f43a` - main gameplay loop and `0x00c504fc` collision mask
+
+```text
+CLXCON ($dff098) = 0x0410        ; ENBP5=1, MVBP5=1, even sprites 0,2,4,6 enabled
+read CLXDAT ($dff00e)            ; clear stale latch
+word(0x00c504fc) = 0
+
+each 50 Hz frame:
+    commit sprite headers & wrap X in [0x3700, 0xdf00)  (0x00c4f628)
+    draw BCD life counters on Bitplane 2                (0x00c4f7f2)
+    run plane dispatchers for slots 0..3                (0x00c4f8c4)
+    update audio/copper descriptors                     (0x00c4fe4c, 0x00c4ff2a)
+    re-commit sprite headers                            (0x00c4f628)
+    update all 8 projectile slots                       (0x00c4f710)
+    every 0x40 (64) frames, shift cloud X left by 1 px  (0x00c4f7bc)
+    d0 = CLXDAT ($dff00e)
+    d0 &= word(0x00c504fe)       ; plane 0 gate (plane struct - 0x02)
+    d0 &= word(0x00c5052e)       ; plane 1 gate
+    d0 &= word(0x00c5055e)       ; plane 2 gate
+    d0 &= word(0x00c5058e)       ; plane 3 gate
+    word(0x00c504fc) = d0
+```
+
+Per-plane collision words initialized at `0x00c4f34e`–`0x00c4f3a8`:
+
+| Player | Struct | `+0x18` (all hits) | `+0x1a` (sprite-vs-sprite) | Playfield 1 bit |
+| --- | --- | --- | --- | --- |
+| P0 | `0x00c50500` | `0x0e22` | `0x0e00` | `0x0002` |
+| P1 | `0x00c50530` | `0x3244` | `0x3200` | `0x0004` |
+| P2 | `0x00c50560` | `0x5488` | `0x5400` | `0x0008` |
+| P3 | `0x00c50590` | `0x6910` | `0x6800` | `0x0010` |
+
+Each plane writes `-$2(a0) = ~$1a(a0)` on init/runway/crash/inactive (disabling sprite-vs-sprite collision bits for that plane while keeping Playfield 1 active) and writes `0xffff` upon entering active flight (`0x00c4fa22`). Runway calls `0x00c4fc74` with `d0 = 0x001e` (Bitplane 5 vs sprites only); flight and recovery pass `d0 = 0x7e1e` (Bitplane 5 vs sprites + airborne sprite-vs-sprite).
+
+### Bitplane layout (`0x00c4e964`, `0x00c4ebdc`–`0x00c4eca2`, `0x00c4edc6`)
+
+Allocates 6 bitplanes of `336 × 256` (`0x150 × 0x100`, row stride `0x2a = 42` bytes) at `0x00c503d0`–`0x00c503e4`.
+
+- **Bitplane 5 (`0x00c503e0`, ONLY colliding playfield):**
+  - Active 2×2 XOR projectiles drawn by `0x00c4f772`.
+  - Three solid hangars drawn by `0x00c4ec3c`–`0x00c4ec9e` (plane mask `d2 = 0x15`, bitplanes 1/3/5) at `y = 222..237` (`0xde..0xed`):
+    - Left: `x = 0..15` (`0x000`, width `16`, height `16`)
+    - Center: `x = 152..183` (`0x098`, width `32`, height `16`)
+    - Right: `x = 320..335` (`0x140`, width `16`, height `16`)
+  - Gameplay screen clear `0x00c4edc6` uses `BLTSIZE = 0x3415` (`208` rows × `21` words = rows `0..207`), leaving the hangars intact as solid collision obstacles during play.
+- **Non-colliding layers:**
+  - 64 stars (`0x00c4ebdc`, Bitplane 2, `y = 0x400 / (r + 16) - 6`).
+  - Hills (`0x00c4ec1a`, `y = 190..237`, `x = 0..335`, mask `d2 = 0x2a` = bitplanes 2/4/6).
+  - Moving cloud (`0x00c4f7bc`, `y = 80..135`, mask `d2 = 0x05` = bitplanes 1/3; occludes without colliding).
+  - HUD BCD life counters (`0x00c4f7f2`, `y = 240..255`, Bitplane 2, X = `16, 112, 192, 288`).
+- **Ground crash:** strictly `plane.y > 0x8600` (`0x00c4fc82`).
+
+### `0x00c4f66a` - sprite header commit and horizontal wrap
+
+```text
+if handler == 0x00c4fbea:
+    clear sprite header; return
+if word(a0 + 0x1c) < 0x3700:
+    word(a0 + 0x1c) += 0xa800    ; 336 * 128
+elif word(a0 + 0x1c) >= 0xdf00:
+    word(a0 + 0x1c) -= 0xa800
+```
+
+Runway spawn centers `(24, 143, 192, 311)` px (16×16 sprites) sit cleanly between the 3 hangars (`0..15`, `152..183`, `320..335`).
+
 ### `0x00c4fc74` - collision/ground gate
 
 ```text
@@ -255,9 +320,9 @@ if word(a0 + 0x1e) > 0x8600:
 return 0
 ```
 
-Swift status: mask is represented, but `0x00c504fc` global environment mask still needs a faithful source.
+Swift status: global collision mask source `0x00c504fc` and Bitplane 5 hangar geometry are now fully recovered. `FlightModelOriginal.overlapsHangar(_:)` and `CombatModel.stepOriginalFlight` feed the per-player Playfield 1 collision bit into `environmentCollisionMask` matching the 1-frame hardware `CLXDAT` timing.
 
-### `0x00c4fc94` - shot spawn
+### `0x00c4fc94` / `0x00c4fd54` - shot spawn and cleanup
 
 ```text
 if byte(a0 + 0x2c) != 0:
@@ -275,18 +340,44 @@ headingIndex = byte(a0 + 0x29) >> 4
 (dx, dy) = headingTable[headingIndex]
 proj.vx = (projectileSpeed * dx) >> 4
 proj.vy = (projectileSpeed * dy) >> 4
-proj.x = (plane.x - 0x3700) + ((noseOffset * dx) >> 4)
+noseX = noseOffset * dx         ; NOTE: NOT shifted right by 4 (12 px at |dx|=8)
+noseY = noseOffset * dy         ; NOTE: NOT shifted right by 4
+proj.x = (plane.x - 0x3700) + noseX
 if proj.x == 0:
     return
-proj.y = (plane.y - 0x1200) + ((noseOffset * dy) >> 4)
-if proj.y >= 0x6f80:
-    branch to projectile cleanup/path at 0x00c4fd54
+proj.y = (plane.y - 0x1200) + noseY
+if uint16(proj.y) >= 0x6f80:
+    word(proj + 0x00) = 0       ; 0x00c4fd54 cleanup
 else:
+    plot 2x2 XOR dot at (proj.x >> 7, proj.y >> 7) on Bitplane 5 (0x00c4f772)
     start shot sound/animation
 return
 ```
 
-Swift status: spawn math and cooldown are implemented; exact two-slot lifecycle and cleanup at `0x00c4fd54` remain to extract.
+### `0x00c4f710` / `0x00c4f772` - projectile update loop and Bitplane 5 XOR plot
+
+```text
+8 slots at 0x00c505be (2 per plane, 8 bytes each: x, y, vx, vy; x == 0 = inactive)
+for each slot:
+    if x == 0: continue
+    xor_plot_2x2(x >> 7, y >> 7)     ; erase old dot on Bitplane 5 (0x00c503e0)
+    x += vx
+    y += vy
+    if uint16(x) >= 0xa780 || uint16(y) >= 0x6f80 || x == 0:
+        slot.x = 0                   ; deactivate (no horizontal wrap, no range cap)
+        continue
+    xor_plot_2x2(x >> 7, y >> 7)     ; draw new dot on Bitplane 5
+```
+
+Swift status: implemented in `FlightModelOriginal.spawnProjectileIfNeeded(_:)`, `FlightModelOriginal.stepProjectile(_:)`, and `CombatModel`'s bullet update loop (using `CombatBullet.originalProjectile`).
+
+### `0x00c4f7bc` - moving cloud
+
+Cloud X is initialized randomly in `0..335` (`0x150`). Every `0x40` (64) frames (`1.28 s`), cloud X decrements by 1 px, wrapping `0 -> 335`, blitted at `y = 0x50` (80), height `0x38` (56 px, `y = 80..135`), width 8 words (128 px). Mask `d2 = 0x05` (Bitplanes 1 and 3 only — occludes without colliding).
+
+### `0x00c4f7f2` / `0x00c4f82c` - HUD BCD life counters
+
+Lives are stored in BCD (`0x10` = 10, decremented via `sbcd`). Drawn on Bitplane 2 (`0x00c503d4`) at row `240` (`0x2762 / 42`), 16 px tall, at byte offsets `0x2762` (X=`16`), `0x276e` (X=`112`), `0x2778` (X=`192`), `0x2784` (X=`288`).
 
 ## Setup Assignment Cycling
 

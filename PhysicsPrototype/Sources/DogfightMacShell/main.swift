@@ -237,11 +237,11 @@ final class DogfightShellViewModel: ObservableObject {
     @Published var matchState: MatchState
     @Published var showingTitleScreen: Bool
     @Published var clouds: [CloudDef] = [
-        CloudDef(x: 0.10, y: 0.14, speed: 0.0080, width: 0.130, height: 0.048),
-        CloudDef(x: 0.36, y: 0.08, speed: 0.0118, width: 0.150, height: 0.056),
-        CloudDef(x: 0.58, y: 0.22, speed: 0.0065, width: 0.120, height: 0.044),
-        CloudDef(x: 0.78, y: 0.11, speed: 0.0095, width: 0.140, height: 0.052),
-        CloudDef(x: 0.48, y: 0.31, speed: 0.0072, width: 0.110, height: 0.040),
+        CloudDef(x: 0.12, y: 0.34, speed: 0.0028, width: 0.130, height: 0.072),
+        CloudDef(x: 0.39, y: 0.39, speed: 0.0036, width: 0.150, height: 0.084),
+        CloudDef(x: 0.65, y: 0.31, speed: 0.0023, width: 0.120, height: 0.068),
+        CloudDef(x: 0.86, y: 0.45, speed: 0.0045, width: 0.140, height: 0.078),
+        CloudDef(x: 0.50, y: 0.49, speed: 0.0031, width: 0.110, height: 0.064),
     ]
 
     private let fixedStep = 1.0 / 50.0
@@ -339,8 +339,8 @@ final class DogfightShellViewModel: ObservableObject {
         guard !isPaused else { return }
 
         for i in clouds.indices {
-            clouds[i].x += clouds[i].speed * dt
-            if clouds[i].x > 1.15 { clouds[i].x -= 1.30 }
+            clouds[i].x -= clouds[i].speed * dt
+            if clouds[i].x < -0.15 { clouds[i].x += 1.30 }
         }
         simulationAccumulator += min(elapsed, 0.1)
 
@@ -625,14 +625,12 @@ struct DogfightShellView: View {
                         }
                         .background(shellBackground)
                     }
-                    .overlay(alignment: .bottomLeading) {
-                        footer
-                    }
                     .overlay {
                         if viewModel.matchState.phase == .waiting {
                             setupPanel
                         }
                     }
+                    footer
                 }
             }
             KeyCaptureView(viewModel: viewModel)
@@ -648,10 +646,10 @@ struct DogfightShellView: View {
     private var titleScreen: some View {
         ZStack {
             Canvas { context, size in
-                drawSky(in: context, size: size)
-                let groundY = size.height * 0.82
+                let groundY = max(size.height - 48, size.height * (232.0 / 256.0))
+                drawSky(in: context, size: size, groundY: groundY)
                 drawTerrain(in: context, size: size, groundY: groundY)
-                drawTitleHangars(in: context, size: size, groundY: groundY)
+                drawHangars(in: context, size: size, groundY: groundY)
             }
 
             VStack(spacing: 6) {
@@ -728,20 +726,20 @@ struct DogfightShellView: View {
         GeometryReader { proxy in
             let lives = viewModel.lives()
             let width = proxy.size.width
+            // Recovered Amiga HUD byte offsets 0x2762, 0x276e, 0x2778, 0x2784 on 336 px wide screen.
+            let hudFractions: [CGFloat] = [0.095, 0.381, 0.619, 0.905]
             ZStack(alignment: .bottomLeading) {
                 ForEach(viewModel.seatSummary(), id: \.playerID) { seat in
+                    let fraction = hudFractions[seat.playerID % hudFractions.count]
                     Text("\(lives[seat.playerID] ?? 0)")
                         .font(.system(size: 32, weight: .black, design: .monospaced))
                         .foregroundStyle(seat.isActive ? .white : .white.opacity(0.28))
-                        .position(x: width * CGFloat(Double(seat.playerID) + 0.5) / 4.0, y: 24)
+                        .position(x: width * fraction, y: 24)
                 }
             }
         }
         .frame(height: 48)
-        .background(Color(red: 0.03, green: 0.22, blue: 0.08).opacity(0.92))
-        .overlay(alignment: .top) {
-            Rectangle().fill(Color(red: 0.26, green: 0.92, blue: 0.20)).frame(height: 2)
-        }
+        .background(Color(red: 0.46, green: 0.98, blue: 0.30))
     }
 
     private var setupPanel: some View {
@@ -785,21 +783,25 @@ struct DogfightShellView: View {
     private func drawArena(in context: GraphicsContext, size: CGSize) {
         let state = viewModel.matchState
         let arenaBounds = Vector2(x: 1920, y: 1080)
-        let groundAltitude = viewModel.matchState.combat.planes.isEmpty ? 90.0 : 90.0
+        let groundAltitude = 90.0
         let ceilingAltitude = 990.0
         let xScale = size.width / arenaBounds.x
+        let groundY = size.height - 6
+        let spriteW = max(56, size.width * (19.0 / 336.0))
+        let spriteH = spriteW * (54.0 / 68.0)
+        let runwayCenterY = groundY - max(15, spriteH * 0.28)
+        let ceilingY = size.height * (16.0 / 238.0)
         let altitudeRange = ceilingAltitude - groundAltitude
-        let altitudeScale = (size.height * 0.68) / altitudeRange
+        let altitudeScale = (runwayCenterY - ceilingY) / altitudeRange
 
-        drawSky(in: context, size: size)
-
-        let groundY = size.height * 0.78
+        drawSky(in: context, size: size, groundY: groundY)
         drawTerrain(in: context, size: size, groundY: groundY)
+        drawHangars(in: context, size: size, groundY: groundY)
 
         for plane in state.combat.planes {
             let point = CGPoint(
                 x: plane.flight.position.x * xScale,
-                y: size.height * 0.78 - ((plane.flight.position.y - groundAltitude) * altitudeScale)
+                y: runwayCenterY - ((plane.flight.position.y - groundAltitude) * altitudeScale)
             )
 
             if plane.isAlive {
@@ -809,7 +811,8 @@ struct DogfightShellView: View {
                     angle: plane.flight.angle,
                     playerID: plane.playerID,
                     color: playerColor(for: plane.playerID),
-                    sprite: viewModel.planeSprites[plane.playerID]
+                    sprite: viewModel.planeSprites[plane.playerID],
+                    spriteSize: CGSize(width: spriteW, height: spriteH)
                 )
             } else if plane.originalFlight?.mode == .exploding {
                 drawExplosion(in: context, at: point, counter: plane.originalFlight?.counter ?? 0, color: playerColor(for: plane.playerID))
@@ -819,7 +822,7 @@ struct DogfightShellView: View {
         for bullet in state.combat.bullets {
             let point = CGPoint(
                 x: bullet.position.x * xScale,
-                y: size.height * 0.78 - ((bullet.position.y - groundAltitude) * altitudeScale)
+                y: runwayCenterY - ((bullet.position.y - groundAltitude) * altitudeScale)
             )
             let tail = CGPoint(x: point.x - CGFloat(sign(of: bullet.velocity.x)) * 14, y: point.y + CGFloat(sign(of: bullet.velocity.y)) * 4)
             var streak = Path()
@@ -851,7 +854,8 @@ struct DogfightShellView: View {
         angle: Double,
         playerID: Int,
         color: Color,
-        sprite: NSImage?
+        sprite: NSImage?,
+        spriteSize: CGSize
     ) {
         if let sprite {
             let resolved = context.resolve(Image(nsImage: sprite))
@@ -863,7 +867,15 @@ struct DogfightShellView: View {
                     .rotated(by: CGFloat(-uprightAngle))
                     .scaledBy(x: facesRight ? -1 : 1, y: 1)
             )
-            spriteContext.draw(resolved, in: CGRect(x: -34, y: -27, width: 68, height: 54))
+            spriteContext.draw(
+                resolved,
+                in: CGRect(
+                    x: -spriteSize.width * 0.5,
+                    y: -spriteSize.height * 0.5,
+                    width: spriteSize.width,
+                    height: spriteSize.height
+                )
+            )
             return
         }
 
@@ -958,52 +970,79 @@ struct DogfightShellView: View {
         }
     }
 
-    private func drawSky(in context: GraphicsContext, size: CGSize) {
+    private func drawSky(in context: GraphicsContext, size: CGSize, groundY: CGFloat) {
+        // 26 copper sky bands measured from dogfight-fsuae-cgevent-space.png.
         let bands: [Color] = [
-            Color(red: 0.015, green: 0.025, blue: 0.09),
-            Color(red: 0.02, green: 0.05, blue: 0.18),
-            Color(red: 0.025, green: 0.10, blue: 0.30),
-            Color(red: 0.03, green: 0.18, blue: 0.45),
-            Color(red: 0.04, green: 0.28, blue: 0.62),
-            Color(red: 0.08, green: 0.42, blue: 0.76),
-            Color(red: 0.18, green: 0.57, blue: 0.84),
-            Color(red: 0.34, green: 0.72, blue: 0.88)
+            Color(red: 0x00 / 255.0, green: 0x00 / 255.0, blue: 0x00 / 255.0),
+            Color(red: 0x00 / 255.0, green: 0x00 / 255.0, blue: 0x10 / 255.0),
+            Color(red: 0x00 / 255.0, green: 0x00 / 255.0, blue: 0x20 / 255.0),
+            Color(red: 0x00 / 255.0, green: 0x00 / 255.0, blue: 0x30 / 255.0),
+            Color(red: 0x00 / 255.0, green: 0x00 / 255.0, blue: 0x41 / 255.0),
+            Color(red: 0x00 / 255.0, green: 0x00 / 255.0, blue: 0x51 / 255.0),
+            Color(red: 0x00 / 255.0, green: 0x00 / 255.0, blue: 0x62 / 255.0),
+            Color(red: 0x00 / 255.0, green: 0x00 / 255.0, blue: 0x72 / 255.0),
+            Color(red: 0x00 / 255.0, green: 0x00 / 255.0, blue: 0x82 / 255.0),
+            Color(red: 0x00 / 255.0, green: 0x00 / 255.0, blue: 0x93 / 255.0),
+            Color(red: 0x00 / 255.0, green: 0x00 / 255.0, blue: 0xA3 / 255.0),
+            Color(red: 0x00 / 255.0, green: 0x00 / 255.0, blue: 0xB3 / 255.0),
+            Color(red: 0x00 / 255.0, green: 0x00 / 255.0, blue: 0xC4 / 255.0),
+            Color(red: 0x00 / 255.0, green: 0x00 / 255.0, blue: 0xD4 / 255.0),
+            Color(red: 0x00 / 255.0, green: 0x00 / 255.0, blue: 0xE4 / 255.0),
+            Color(red: 0x00 / 255.0, green: 0x00 / 255.0, blue: 0xF5 / 255.0),
+            Color(red: 0x03 / 255.0, green: 0x11 / 255.0, blue: 0xF5 / 255.0),
+            Color(red: 0x09 / 255.0, green: 0x21 / 255.0, blue: 0xF5 / 255.0),
+            Color(red: 0x12 / 255.0, green: 0x32 / 255.0, blue: 0xF5 / 255.0),
+            Color(red: 0x1A / 255.0, green: 0x43 / 255.0, blue: 0xF5 / 255.0),
+            Color(red: 0x22 / 255.0, green: 0x54 / 255.0, blue: 0xF6 / 255.0),
+            Color(red: 0x2A / 255.0, green: 0x64 / 255.0, blue: 0xF6 / 255.0),
+            Color(red: 0x33 / 255.0, green: 0x75 / 255.0, blue: 0xF6 / 255.0),
+            Color(red: 0x3B / 255.0, green: 0x86 / 255.0, blue: 0xF7 / 255.0),
+            Color(red: 0x43 / 255.0, green: 0x97 / 255.0, blue: 0xF7 / 255.0),
+            Color(red: 0x4C / 255.0, green: 0xA7 / 255.0, blue: 0xF8 / 255.0)
         ]
-        let bandHeight = size.height * 0.78 / CGFloat(bands.count)
+        let bandHeight = groundY / CGFloat(bands.count)
         for (index, color) in bands.enumerated() {
             let rect = CGRect(x: 0, y: CGFloat(index) * bandHeight, width: size.width, height: bandHeight + 1)
             context.fill(Path(rect), with: .color(color))
         }
 
-        let stars: [(Double, Double)] = [
-            (0.04, 0.05), (0.09, 0.13), (0.15, 0.07), (0.21, 0.18),
-            (0.28, 0.10), (0.34, 0.04), (0.41, 0.15), (0.48, 0.08),
-            (0.55, 0.19), (0.61, 0.05), (0.68, 0.12), (0.73, 0.03),
-            (0.79, 0.17), (0.86, 0.08), (0.92, 0.14), (0.97, 0.05),
-            (0.12, 0.25), (0.38, 0.23), (0.64, 0.27), (0.89, 0.24)
-        ]
-        for (x, y) in stars {
-            let rect = CGRect(x: size.width * x, y: size.height * y, width: 2, height: 2)
-            context.fill(Path(rect), with: .color(.white.opacity(0.85)))
+        // 64 deterministic stars concentrated in the upper ~23% (y = 1..58 / 256, matching 0x00c4ebdc).
+        var rng: UInt32 = 0x7A6E3B91
+        for _ in 0..<64 {
+            rng = rng ^ (rng << 13)
+            rng = rng ^ (rng >> 17)
+            rng = rng ^ (rng << 5)
+            let xFrac = Double(rng % 336) / 336.0
+            let r = Int((rng >> 10) % 128)
+            let yRow = min(58, max(1, (0x400 / (r + 16)) - 6))
+            let yFrac = Double(yRow) / 256.0
+            let rect = CGRect(x: size.width * xFrac, y: size.height * yFrac, width: 2, height: 2)
+            context.fill(Path(rect), with: .color(.white.opacity(0.90)))
         }
     }
 
-    private func drawTitleHangars(in context: GraphicsContext, size: CGSize, groundY: CGFloat) {
-        for center in [0.10, 0.50, 0.90] {
-            let width = max(46, size.width * 0.055)
-            let height = max(34, size.height * 0.055)
-            let x = size.width * center - width * 0.5
+    private func drawHangars(in context: GraphicsContext, size: CGSize, groundY: CGFloat) {
+        // Exact recovered Bitplane-5 hangar bounds (0x00c4ec3c..0x00c4ec9e): 0..16, 152..184, 320..336 of 336 px.
+        let hangarSpecs: [(start: CGFloat, end: CGFloat)] = [
+            (0.0 / 336.0, 16.0 / 336.0),
+            (152.0 / 336.0, 184.0 / 336.0),
+            (320.0 / 336.0, 336.0 / 336.0)
+        ]
+        let height = size.height * (16.0 / 256.0)
+        for spec in hangarSpecs {
+            let x = size.width * spec.start
+            let width = size.width * (spec.end - spec.start)
             let wall = CGRect(x: x, y: groundY - height, width: width, height: height)
             context.fill(Path(wall), with: .color(Color(red: 0.88, green: 0.88, blue: 0.80)))
 
             var roof = Path()
-            roof.move(to: CGPoint(x: x - 4, y: groundY - height))
-            roof.addLine(to: CGPoint(x: x + width * 0.5, y: groundY - height - 14))
-            roof.addLine(to: CGPoint(x: x + width + 4, y: groundY - height))
+            roof.move(to: CGPoint(x: x - 2, y: groundY - height))
+            roof.addLine(to: CGPoint(x: x + width * 0.5, y: groundY - height - height * 0.35))
+            roof.addLine(to: CGPoint(x: x + width + 2, y: groundY - height))
             roof.closeSubpath()
             context.fill(roof, with: .color(Color(red: 0.46, green: 0.20, blue: 0.08)))
 
-            let door = CGRect(x: x + width * 0.38, y: groundY - height * 0.58, width: width * 0.24, height: height * 0.58)
+            let door = CGRect(x: x + width * 0.32, y: groundY - height * 0.62, width: width * 0.36, height: height * 0.62)
             context.fill(Path(door), with: .color(Color(red: 0.35, green: 0.13, blue: 0.04)))
         }
     }
@@ -1012,21 +1051,22 @@ struct DogfightShellView: View {
         var hills = Path()
         hills.move(to: CGPoint(x: 0, y: groundY))
 
+        let hillMaxHeight = size.height * (48.0 / 256.0)
         let step: CGFloat = 18
         var x: CGFloat = 0
         while x <= size.width {
             let normalized = Double(x / size.width)
-            let ridge = 42 + sin(normalized * .pi * 5) * 24 + sin(normalized * .pi * 11) * 10
+            let ridge = hillMaxHeight * (0.60 + sin(normalized * .pi * 5) * 0.25 + sin(normalized * .pi * 11) * 0.12)
             hills.addLine(to: CGPoint(x: x, y: groundY - ridge))
             x += step
         }
         hills.addLine(to: CGPoint(x: size.width, y: groundY))
         hills.closeSubpath()
-        context.fill(hills, with: .color(Color(red: 0.06, green: 0.35, blue: 0.12)))
+        context.fill(hills, with: .color(Color(red: 0.14, green: 0.44, blue: 0.16)))
 
         let ground = CGRect(x: 0, y: groundY, width: size.width, height: size.height - groundY)
-        context.fill(Path(ground), with: .color(Color(red: 0.04, green: 0.24, blue: 0.08)))
-        context.fill(Path(CGRect(x: 0, y: groundY, width: size.width, height: 3)), with: .color(Color(red: 0.28, green: 0.92, blue: 0.18)))
+        context.fill(Path(ground), with: .color(Color(red: 0.46, green: 0.98, blue: 0.30)))
+        context.fill(Path(CGRect(x: 0, y: groundY, width: size.width, height: 2)), with: .color(Color(red: 0.28, green: 0.82, blue: 0.16)))
     }
 
     private func playerColor(for playerID: Int) -> Color {

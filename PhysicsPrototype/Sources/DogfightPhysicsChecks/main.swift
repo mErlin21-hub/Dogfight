@@ -60,12 +60,25 @@ func runChecks() {
     check(c4f8d0Starts.map(\.heading) == [0x68, 0x08, 0x68, 0x08], "0x00c4f8d0 runway init should use recovered heading bytes")
 
     let c4fc4eNoWrap = originalModel.step(
-        state: FlightOriginalState(x: 0xd280, y: 0x5000, speed: 0x0300, heading: 0x60, mode: .runway),
+        state: FlightOriginalState(x: 0xdf00, y: 0x5000, speed: 0x0300, heading: 0x60, mode: .runway),
         input: FlightOriginalInput(thrustPressed: true),
         environmentCollisionMask: 0
     )
-    check(c4fc4eNoWrap.state.x > 0xd280, "0x00c4fc4e position integration should not wrap X in physics state")
+    check(c4fc4eNoWrap.state.x > 0xdf00, "0x00c4fc4e position integration should not wrap X in physics state")
     check(originalModel.toFlightState(c4fc4eNoWrap.state).position.x < 80, "original projection should visually wrap past the right edge")
+
+    check(originalModel.wrapWorldX(0x3600) == 0xde00, "0x00c4f682 should wrap left off-edge X by +0xA800")
+    check(originalModel.wrapWorldX(0xdf00) == 0x3700, "0x00c4f69a should wrap right off-edge X by -0xA800")
+    check(c4f8d0Starts.allSatisfy { !originalModel.overlapsHangar($0) }, "all four 0x00c4f8d0 runway spawns must clear Bitplane-5 hangars")
+    let hangarCrashState = FlightOriginalState(
+        x: FlightModelOriginal.worldXMin + (168 << 7),
+        y: FlightModelOriginal.worldYMax,
+        speed: 0x0180,
+        heading: 0x60,
+        collisionWord: FlightModelOriginal.collisionWord(playerID: 0),
+        mode: .flight
+    )
+    check(originalModel.overlapsHangar(hangarCrashState), "center Bitplane-5 hangar should detect overlap")
 
     let c4fc4eLeftWrap = originalModel.toFlightState(FlightOriginalState(x: 0x3600, y: 0x5000, mode: .flight))
     check(c4fc4eLeftWrap.position.x > FlightModelOriginal.arenaWidth - 80, "original projection should visually wrap past the left edge")
@@ -109,7 +122,11 @@ func runChecks() {
         environmentCollisionMask: 0
     )
     check(originalGunStep.projectile != nil, "original model should spawn a projectile when firing in flight")
+    check(originalGunStep.projectile?.x == (0x5600 - FlightModelOriginal.worldXMin) + 0x0600, "0x00c4fcea should apply unshifted 0x00C0*dx nose offset (0x0600 at dx=8)")
     check(originalGunStep.state.counter == 0x20, "original projectile spawn should set cooldown to 0x20")
+    check(originalModel.stepProjectile(FlightOriginalProjectile(x: 0x0080, y: 0x3000, vx: -0x0200, vy: 0)) == nil, "0x00c4f740 should remove projectile past left edge without wrapping")
+    check(originalModel.stepProjectile(FlightOriginalProjectile(x: 0xa600, y: 0x3000, vx: 0x0200, vy: 0)) == nil, "0x00c4f740 should remove projectile past right edge without wrapping")
+    check(originalModel.stepProjectile(FlightOriginalProjectile(x: 0x4000, y: 0x6f00, vx: 0, vy: 0x0200)) == nil, "0x00c4f748 should remove projectile past vertical edge")
 
     originalGunState = originalGunStep.state
     let originalCooldownStep = originalModel.step(

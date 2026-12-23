@@ -15,10 +15,12 @@ DEFAULT_BASE = 0x00C4E830
 
 LABELED_SPANS: tuple[tuple[str, int, int], ...] = (
     ("runtime bootstrap", 0x00C4E838, 0x90),
+    ("display/background setup", 0x00C4EB1C, 0x188),
     ("setup/menu loop", 0x00C4EFF0, 0x160),
     ("slot assignment update", 0x00C4F216, 0x80),
-    ("gameplay loop", 0x00C4F2B8, 0x120),
+    ("gameplay loop", 0x00C4F2B8, 0x232),
     ("game over/winner messaging", 0x00C4F4EA, 0x100),
+    ("sprite commit, projectiles, cloud, HUD", 0x00C4F628, 0x23A),
     ("pause wait loop", 0x00C4F862, 0x60),
     ("plane init/respawn setup", 0x00C4F8D0, 0xC4),
     ("pre-launch gate", 0x00C4F994, 0x4E),
@@ -29,7 +31,7 @@ LABELED_SPANS: tuple[tuple[str, int, int], ...] = (
     ("velocity from speed+heading", 0x00C4FC22, 0x2C),
     ("position integration", 0x00C4FC4E, 0x26),
     ("collision/ground gate", 0x00C4FC74, 0x20),
-    ("shot spawn", 0x00C4FC94, 0xC0),
+    ("shot spawn", 0x00C4FC94, 0xC8),
     ("control handlers", 0x00C4FD5C, 0xD0),
     ("descriptor commit", 0x00C4FF2A, 0x90),
 )

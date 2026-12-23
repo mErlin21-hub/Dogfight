@@ -18,11 +18,20 @@ The on-disk Amiga executable still matters for boot/depacking, but this runtime 
 | --- | --- |
 | `0x00c4e838` | Runtime bootstrap and graphics library setup. |
 | `0x00c4e8c8` | Top-level init path; calls display/object setup. |
+| `0x00c4e964` | Allocate 6 bitplanes (`336 × 256`, stride `0x2a`). |
+| `0x00c4ebdc` | Plot 64 background stars onto Bitplane 2 (`y = 0x400/(r+16)-6`). |
+| `0x00c4ec1a` | Blit hills (`y=190..237`, mask `0x2a`) and 3 hangars (`y=222..237`, mask `0x15`). |
+| `0x00c4edc6` | Clear upper playfield rows `0..207` (`BLTSIZE=0x3415`), preserving hangars. |
 | `0x00c4eed8` | Title/credits text draw sequence. |
 | `0x00c4eff0` | Setup/menu loop rendering and setup input polling. |
 | `0x00c4f216` / `0x00c4f234` | Slot assignment cycling/render update. |
-| `0x00c4f2b8` | Gameplay loop. |
+| `0x00c4f2b8` | Gameplay loop setup (`CLXCON = 0x0410`, per-plane `+0x18`/`+0x1a` collision masks). |
+| `0x00c4f43a` | Frame-end `CLXDAT` read ANDed with plane `-$2(a0)` gates into `0x00c504fc`. |
 | `0x00c4f4ea` | Game-over/winner messaging path. |
+| `0x00c4f628` / `0x00c4f66a` | Sprite header commit and horizontal wrap in `[0x3700, 0xDF00)`. |
+| `0x00c4f710` / `0x00c4f772` | 8-slot projectile update loop and 2×2 XOR dot plot on Bitplane 5. |
+| `0x00c4f7bc` | Cloud drift update (`-1 px` every `0x40` frames, `y=80..135`, mask `0x05`). |
+| `0x00c4f7f2` / `0x00c4f82c` | BCD life counter HUD blitter on Bitplane 2 (row `240`). |
 | `0x00c4f862` | Pause wait loop. |
 | `0x00c4f8d0` | Plane init/respawn setup. |
 | `0x00c4f994` | Pre-launch gate. |
@@ -34,7 +43,7 @@ The on-disk Amiga executable still matters for boot/depacking, but this runtime 
 | `0x00c4fc22` | Velocity vector from speed and heading. |
 | `0x00c4fc4e` | Position integration. |
 | `0x00c4fc74` | Collision/ground gate. |
-| `0x00c4fc94` | Shot spawn / projectile seed. |
+| `0x00c4fc94` / `0x00c4fd54` | Shot spawn / projectile seed and `y >= 0x6f80` slot cleanup. |
 | `0x00c4fd5c` | `OUT TO LUNCH` control handler. |
 | `0x00c4fd6a` | First joystick handler. |
 | `0x00c4fd84` | Second joystick handler. |
@@ -124,6 +133,11 @@ Offsets are relative to the per-plane state pointer in `a0`.
 | `0x6f80` | projectile vertical compare at `0x00c4fd20` | Projectile/world vertical limit. |
 | `0x20` | shot cooldown set at `0x00c4fcc2` | Shot cooldown ticks. |
 | `0x0400` | shot speed seed at `0x00c4fcc8` | Projectile speed scalar before heading vector multiply. |
+| `0x3700` / `0xDF00` | wrap at `0x00c4f682` / `0x00c4f69a` | World X range (span `0xA800 = 336 * 128`). |
+| `0xA780` | compare at `0x00c4f740` | Projectile horizontal edge cleanup (no wrap). |
+| `0x00C0` | unshifted `muls` at `0x00c4fcea` / `0x00c4fcf0` | Projectile nose offset scale (`12 px` when `|dx|=8`). |
+| `0x0410` | `move.w #$410, $98(a0)` at `0x00c4f3ca` | `CLXCON`: Playfield 1 (Bitplane 5) + even sprites 0/2/4/6. |
+| `0x00c5030a` | 32-word copper/Amiga palette table | Colors 0–31 (12-bit `$0RGB`, includes cloud whites, plane colors, explosion flash). |
 | `0x00c502c2` | lookup in `0x00c4fc22` and `0x00c4fc94` | Heading vector table. |
 | `0x00c502f2` | lookup in active flight update | Turn/heading speed delta table. |
 
@@ -196,8 +210,7 @@ The recovered flight model is implemented in `PhysicsPrototype/Sources/DogfightP
 
 Known gaps to extract next:
 
-1. Exact projectile lifecycle and collision slot layout after spawn.
-2. Life decrement ownership around `+0x28` for all non-projectile crash cases.
-3. Exact setup handler-to-device mapping for modern keyboard/controller inputs.
-4. Explosion animation/color writes.
-5. Arena coordinate mapping from original world units to Swift renderer pixels.
+1. Life decrement ownership around `+0x28` for all non-projectile crash cases.
+2. Exact setup handler-to-device mapping for modern keyboard/controller inputs.
+3. Explosion animation/color writes (`0x00c4fb84`–`0x00c4fb9a` writes `$000`/`$fe0`/`$f10` into sprite color regs).
+4. Live FS-UAE side-by-side timing verification once `fs-uae` is reinstalled locally.

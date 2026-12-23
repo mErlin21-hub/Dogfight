@@ -161,6 +161,79 @@ final class MatchModelTests: XCTestCase {
         XCTAssertEqual(maximumProjectileCount, 2)
     }
 
+    func testOriginalNoseOffsetUsesUnshiftedVectorScale() {
+        let model = FlightModelOriginal()
+        let plane = FlightOriginalState(
+            x: 0x5600,
+            y: 0x6000,
+            speed: 0x0200,
+            heading: 0x60,
+            mode: .flight
+        )
+
+        let result = model.step(
+            state: plane,
+            input: FlightOriginalInput(thrustPressed: true),
+            environmentCollisionMask: 0
+        )
+
+        let projectile = result.projectile
+        XCTAssertNotNil(projectile)
+        // Heading 0x60 -> (dx, dy) = (8, 0); 0x00C0 * 8 = 0x0600 (12 px at 128 units/px).
+        XCTAssertEqual(projectile?.x, (0x5600 - FlightModelOriginal.worldXMin) + 0x0600)
+        XCTAssertEqual(projectile?.y, (0x6000 - FlightModelOriginal.worldYMin))
+    }
+
+    func testOriginalProjectileDeletesAtHorizontalEdgesWithoutWrapping() {
+        var model = CombatModel()
+        let rightEdge = FlightOriginalProjectile(x: 0xA600, y: 0x3000, vx: 0x0200, vy: 0)
+        let leftEdge = FlightOriginalProjectile(x: 0x0100, y: 0x3000, vx: -0x0200, vy: 0)
+        let originalModel = FlightModelOriginal()
+        let rightMapped = originalModel.toFlightProjectile(rightEdge)
+        let leftMapped = originalModel.toFlightProjectile(leftEdge)
+        let state = CombatState(
+            planes: [],
+            bullets: [
+                CombatBullet(ownerID: 0, position: rightMapped.position, velocity: rightMapped.velocity, originalProjectile: rightEdge),
+                CombatBullet(ownerID: 1, position: leftMapped.position, velocity: leftMapped.velocity, originalProjectile: leftEdge)
+            ]
+        )
+
+        let result = model.step(state: state, inputs: [:], deltaTime: 1.0 / 50.0)
+
+        XCTAssertTrue(result.state.bullets.isEmpty)
+    }
+
+    func testOriginalRunwaySpawnsClearHangarsAndHangarImpactCrashesPlane() {
+        let originalModel = FlightModelOriginal()
+        for playerID in 0..<4 {
+            let spawn = FlightModelOriginal.runwayState(playerID: playerID)
+            XCTAssertFalse(originalModel.overlapsHangar(spawn), "Runway spawn for P\(playerID) should clear hangars")
+        }
+
+        var combatModel = CombatModel()
+        let hangarFlight = FlightOriginalState(
+            x: FlightModelOriginal.worldXMin + (168 << 7),
+            y: FlightModelOriginal.worldYMax,
+            speed: 0x0180,
+            heading: 0x60,
+            collisionWord: FlightModelOriginal.collisionWord(playerID: 0),
+            mode: .flight
+        )
+        let plane = CombatPlaneState(
+            playerID: 0,
+            flight: originalModel.toFlightState(hangarFlight),
+            originalFlight: hangarFlight,
+            phase: .flying
+        )
+
+        let result = combatModel.step(state: CombatState(planes: [plane]), inputs: [:], deltaTime: 1.0 / 50.0)
+
+        XCTAssertEqual(result.state.planes[0].phase, .dead)
+        XCTAssertEqual(result.state.planes[0].originalFlight?.mode, .exploding)
+        XCTAssertFalse(result.state.planes[0].isAlive)
+    }
+
     func testOriginalRecoveryCanRotateNoseDownInEitherDirection() {
         for turn in [-1.0, 1.0] {
             var model = CombatModel()
@@ -569,7 +642,8 @@ final class MatchModelTests: XCTestCase {
         XCTAssertTrue(finished, "4-player lives match should conclude under sustained fire")
         XCTAssertEqual(state.phase, .finished)
         let contenders = state.combat.planes.filter { $0.livesRemaining > 0 }
-        XCTAssertEqual(contenders.count, 1, "lives elimination should end with exactly one surviving contender")
+        XCTAssertGreaterThan(tick, 100, "match should progress past the initial runway takeoff roll")
+        XCTAssertLessThanOrEqual(contenders.count, 1, "lives elimination should end with at most one surviving contender (winner or simultaneous draw)")
         XCTAssertEqual(state.winnerPlayerID, contenders.first?.playerID)
     }
 

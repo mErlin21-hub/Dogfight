@@ -56,8 +56,8 @@ This file tracks the behavior we are trying to match from the original Amiga gam
 | Frame cadence | Manual says 50 frames per second | `1.0 / 50.0` fixed shell step | Implemented |
 | Lives | Manual and emulator HUD show 10 | `CombatConfig.startingLives = 10` | Implemented |
 | Victory | Manual says last player left alive wins | `VictoryMode.livesElimination` | Implemented |
-| World X range | Recovered offsets/spawns | base `0x3700`, spawn max `0xd280`, no physics X wrap | Implemented in `FlightModelOriginal` |
-| Horizontal edge wrap | Original integration plus screen behavior | physics X remains unwrapped; projection wraps off-edge X | Implemented in `FlightModelOriginal.toFlightState` |
+| World X range | Recovered wrap at `0x00c4f682` / `0x00c4f69a` | `0x3700..<0xDF00` (span `0xA800 = 336 * 128`) | Implemented in `FlightModelOriginal` |
+| Horizontal edge wrap | Sprite commit wrap at `0x00c4f66a` | `wrapWorldX` applied after each original step | Implemented in `FlightModelOriginal` & `CombatModel` |
 | Runway spawn table | Recovered init at `0x00c4f8d0` | four exact X/heading pairs | Implemented in `FlightModelOriginal.runwayState` |
 | World Y range | Recovered model fields | `0x1200...0x8600` | Implemented in `FlightModelOriginal` |
 | Heading | Recovered heading byte/table | 12 vectors, 16 ticks per direction | Implemented in `FlightModelOriginal` |
@@ -69,18 +69,18 @@ This file tracks the behavior we are trying to match from the original Amiga gam
 | Stall/recovery entry | Recovered branch | `y < 0x1600` or `speed < 0x0180` enters recovery | Implemented in `FlightModelOriginal` |
 | Top edge | Recovered branch at `0x00c4fa80` | no wrap; force speed `0x0180`, clear `vy`, enter recovery | Implemented in `FlightModelOriginal` |
 | Recovery exit | Recovered branch | heading index `9` and `vy * 2 >= 0x0180` | Implemented in `FlightModelOriginal` |
-| Projectile spawn/lifecycle | Recovered shot path at `0x00c4fc94`; cleanup path incomplete | two slots per plane, cooldown `0x20`, speed scalar `0x0400`, nose scalar `0x00c0` | Spawn implemented; clean-room `900`-unit range and vertical-edge cleanup prevent ground/top wrap |
-| Plane collisions | Original environment/object collision behavior | airborne plane overlap destroys both; no score for mutual collision | Implemented with wrap-aware circular bounds; runway planes excluded |
-| Explosion timing | Recovered crash path at `0x00c4fb44` | heading/countdown state machine before runway return | Implemented for original-flight planes |
-| Presentation | Public v1.2B screenshot/video | credited title stage, banded sky, sparse stars, readable aircraft, white clouds without moving shadow layers, green hills/ground | Implemented with clean-room replacement assets and procedural shapes |
-| HUD | Emulator shows bottom life counters | sparse counters on the green bottom strip | Implemented |
+| Projectile spawn/lifecycle | Recovered shot path `0x00c4fc94`–`0x00c4fd5a` & loop `0x00c4f710` | two slots per plane, cooldown `0x20`, speed `0x0400`, unshifted nose `0x00c0 * dx/dy`, non-wrapping edge cleanup `[1..0xA77F] × [0..0x6F7F]` | Implemented via `CombatBullet.originalProjectile` & `stepProjectile` |
+| Environment / hangar collision | `CLXCON = 0x0410` (Bitplane 5 only); 3 hangars at `0x00c4ec3c`–`0x00c4ec9e` | Bitplane 5 hangars (`0..15`, `152..183`, `320..335`, `y = 222..237`) trigger per-player Playfield 1 collision bit; hills/clouds/stars do not collide | Implemented via `overlapsHangar` & `collisionWord(playerID:)` |
+| Plane collisions | Original sprite-vs-sprite `CLXDAT` masks | airborne plane overlap destroys both; no score for mutual collision | Implemented with wrap-aware circular bounds; runway planes excluded |
+| Explosion timing | Recovered crash path at `0x00c4fb44` | 5 × 16 ticks (`1.60 s`) before runway return | Implemented for original-flight planes |
+| Presentation | Measured FS-UAE v1.2B capture (`dogfight-fsuae-cgevent-space.png`) | credited title stage, 26 copper sky bands (`#000000`→`#0000f5`→`#4ca7f8`), 64 upper-sky stars, leftward mid-sky clouds (`y = 0.28..0.52`), 3 gameplay hangars, `#75fb4c` ground, proportional `16/336` plane scale | Implemented with clean-room replacement assets |
+| HUD | Recovered `0x00c4f7f2` offsets on 336 px screen | bottom life counters aligned at `0.095, 0.381, 0.619, 0.905` on `#75fb4c` strip | Implemented |
 | Sound effects | Recovered Paula lengths/periods | five reference-timed effects, no music; shot `~0.51 s`, launch `~0.30 s`, recovery `~0.82 s`, crash `~1.78 s`, cue `~2.25 s` | Implemented with generated mono 8-bit replacements plus a `0.42 s` clean-room engine-catch cue on recovery exit |
 | Title/setup | Runtime title draw + assignment table | Space advances credited title; F1-F4 cycle real keyboard/controller sources; F5 starts | Implemented for macOS keyboard/controllers/inactive slots |
 
 ## Next Parity Gaps
 
-1. Compare corrected `FlightModelOriginal` takeoff, stall, projectile, and explosion timing against FS-UAE footage, then adjust only coordinate mapping or shell input semantics unless the extraction is proven wrong.
-2. Continue extracting the original projectile cleanup and collision layout; compare it with the current `900`-unit range, vertical-edge cleanup, and circular hit approximation.
-3. Recover a faithful source for the original global environment collision mask before adding terrain/cloud collision behavior.
-4. Complete physical two-player tuning and four-controller stress passes on the packaged macOS app.
-5. Compare cloud placement, palette bands, plane scale, and arena proportions frame-by-frame against a local v1.2B emulator capture.
+1. Run a live FS-UAE v1.2B side-by-side timing & win/pause/quit session (Run 003) once `fs-uae` is reinstalled locally.
+2. Complete physical two-player tuning and four-controller stress passes on the packaged macOS app (Sprint 3).
+3. Audit non-projectile crash life-decrement edge cases around `+0x28` and explosion sprite color flashing (`$000`/`$fe0`/`$f10`).
+4. Rebuild and re-package a fresh macOS app release (`VERSION` bump + `tools/build_macos_app.sh`) once parity adjustments are verified.
