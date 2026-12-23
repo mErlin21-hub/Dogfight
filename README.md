@@ -13,9 +13,9 @@ Clean-room remake of the Dogfight-style local multiplayer biplane combat brief.
 - Airborne planes collide with each other, destroying both without awarding a kill score; runway overlap remains safe.
 - Headless 4-player stress tests cover match stability to conclusion, run-to-run determinism, and safe-distance air respawns; legacy respawns now stay above terrain so bullets cannot vanish on spawn.
 - The Mac shell opens on a clean-room Amiga-inspired title screen crediting Dan Rhodes and the 1994 original before pilot assignment.
-- The Mac shell uses a clean-room 26-band copper sky palette, 64 upper-sky stars, `#75fb4c` ground, three gameplay hangars, leftward mid-sky clouds, proportional `16/336` aircraft sizing, and HUD counters aligned to the measured FS-UAE v1.2B capture.
-- Bundled clean-room 8-bit mono effects match recovered Paula sample durations; the original samples are not distributed.
-- A short generated engine-catch cue confirms the transition from stall recovery back to normal flight.
+- The Mac shell uses a clean-room 26-band copper sky palette, 64 upper-sky stars, `#75fb4c` ground, three gameplay hangars, leftward mid-sky clouds, all four transparent RGBA plane sprites (`plane_0..3.png`) with unified Blue/Orange/Green/Purple colors, `$000`/`$fe0`/`$f10` explosion flash parity, `;; PAUSED ;;` / `GAME OVER` / `IT'S A DRAW` overlays, and a pre-match Victory Mode selector (`M`).
+- Bundled clean-room 16-bit 22,050 Hz mono effects match recovered Paula sample durations (the original samples are not distributed), driven by a polyphonic `AVAudioEngine` mixer with 4 independent speed-pitched engine loops (`0x27c - (speed >> 1)`), winner fanfare (`0x00c4f584`), and a toolbar Mute toggle.
+- Engine loops cut silent during prelaunch, stall recovery, crash, and pause; a short generated engine-catch cue confirms returning to normal flight.
 - `tools/build_macos_app.sh` installs an ad-hoc signed Finder-launchable app in `~/Applications` and writes a portable ZIP to `dist/` without replacing an existing build.
 - Repository commit policy now requires documentation updates and a `VERSION` bump on every commit.
 

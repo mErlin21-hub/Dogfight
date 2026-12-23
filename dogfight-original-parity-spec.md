@@ -72,15 +72,15 @@ This file tracks the behavior we are trying to match from the original Amiga gam
 | Projectile spawn/lifecycle | Recovered shot path `0x00c4fc94`–`0x00c4fd5a` & loop `0x00c4f710` | two slots per plane, cooldown `0x20`, speed `0x0400`, unshifted nose `0x00c0 * dx/dy`, non-wrapping edge cleanup `[1..0xA77F] × [0..0x6F7F]` | Implemented via `CombatBullet.originalProjectile` & `stepProjectile` |
 | Environment / hangar collision | `CLXCON = 0x0410` (Bitplane 5 only); 3 hangars at `0x00c4ec3c`–`0x00c4ec9e` | Bitplane 5 hangars (`0..15`, `152..183`, `320..335`, `y = 222..237`) trigger per-player Playfield 1 collision bit; hills/clouds/stars do not collide | Implemented via `overlapsHangar` & `collisionWord(playerID:)` |
 | Plane collisions | Original sprite-vs-sprite `CLXDAT` masks | airborne plane overlap destroys both; no score for mutual collision | Implemented with wrap-aware circular bounds; runway planes excluded |
-| Explosion timing | Recovered crash path at `0x00c4fb44` | 5 × 16 ticks (`1.60 s`) before runway return | Implemented for original-flight planes |
-| Presentation | Measured FS-UAE v1.2B capture (`dogfight-fsuae-cgevent-space.png`) | credited title stage, 26 copper sky bands (`#000000`→`#0000f5`→`#4ca7f8`), 64 upper-sky stars, leftward mid-sky clouds (`y = 0.28..0.52`), 3 gameplay hangars, `#75fb4c` ground, proportional `16/336` plane scale | Implemented with clean-room replacement assets |
-| HUD | Recovered `0x00c4f7f2` offsets on 336 px screen | bottom life counters aligned at `0.095, 0.381, 0.619, 0.905` on `#75fb4c` strip | Implemented |
-| Sound effects | Recovered Paula lengths/periods | five reference-timed effects, no music; shot `~0.51 s`, launch `~0.30 s`, recovery `~0.82 s`, crash `~1.78 s`, cue `~2.25 s` | Implemented with generated mono 8-bit replacements plus a `0.42 s` clean-room engine-catch cue on recovery exit |
-| Title/setup | Runtime title draw + assignment table | Space advances credited title; F1-F4 cycle real keyboard/controller sources; F5 starts | Implemented for macOS keyboard/controllers/inactive slots |
+| Explosion timing | Recovered crash path at `0x00c4fb44` | 5 × 16 ticks (`1.60 s`) before runway return; flashes recovered `$000`/`$fe0`/`$f10` palette | Implemented for original-flight planes |
+| Presentation | Measured FS-UAE v1.2B capture (`dogfight-fsuae-cgevent-space.png`) | credited title stage, 26 copper sky bands (`#000000`→`#0000f5`→`#4ca7f8`), 64 upper-sky stars, leftward mid-sky clouds (`y = 0.28..0.52`), 3 gameplay hangars, `#75fb4c` ground, all 4 RGBA plane sprites (`plane_0..3.png`) with unified Blue/Orange/Green/Purple palette, `;; PAUSED ;;` and `GAME OVER` / `PLAYER X IS THE WINNER` / `IT'S A DRAW` overlays | Implemented with clean-room replacement assets |
+| HUD | Recovered `0x00c4f7f2` offsets on 336 px screen | bottom counters aligned at `0.095, 0.381, 0.619, 0.905` on `#75fb4c` strip (lives in parity mode; kills in Kill/Time Limit modes) | Implemented |
+| Sound effects | Recovered Paula lengths/periods + `0x00c4fc5e` engine pitch formula (`period = 0x27c - (speed >> 1)`) | 4 speed-pitched engine channels (muted in prelaunch/stall/crash/pause), polyphonic SFX mixing, winner fanfare (`0x00c4f584`), toolbar Mute toggle; shot `~0.51 s`, launch `~0.30 s`, recovery `~0.82 s`, restart `~0.42 s`, crash `~1.78 s`, cue `~2.25 s` | Implemented via `AVAudioEngine` + generated 16-bit 22,050 Hz mono replacements |
+| Title/setup | Runtime title draw + assignment table | Space advances credited title; F1-F4 cycle real keyboard/controller sources; `M` cycles Victory Mode (`10 LIVES (PARITY)`, `10 KILLS`, `3 MIN TIME`); F5 starts | Implemented for macOS keyboard/controllers/inactive slots |
 
 ## Next Parity Gaps
 
 1. Run a live FS-UAE v1.2B side-by-side timing & win/pause/quit session (Run 003) once `fs-uae` is reinstalled locally.
 2. Complete physical two-player tuning and four-controller stress passes on the packaged macOS app (Sprint 3).
-3. Audit non-projectile crash life-decrement edge cases around `+0x28` and explosion sprite color flashing (`$000`/`$fe0`/`$f10`).
-4. Rebuild and re-package a fresh macOS app release (`VERSION` bump + `tools/build_macos_app.sh`) once parity adjustments are verified.
+3. Audit non-projectile crash life-decrement edge cases around `+0x28`.
+4. Commit and package Option A changes (`v0.2.12`) after playtesting.

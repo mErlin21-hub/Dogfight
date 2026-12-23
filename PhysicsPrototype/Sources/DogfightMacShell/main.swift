@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import GameController
 import SwiftUI
 import DogfightPhysics
@@ -30,6 +31,7 @@ private func hasTransparentSpriteBackground(_ image: NSImage) -> Bool {
 }
 
 private enum ShellSoundEvent: String, CaseIterable {
+    case engineLoop = "dfx_engine_loop"
     case shot = "dfx_shot"
     case launch = "dfx_launch"
     case recovery = "dfx_recovery"
@@ -40,32 +42,146 @@ private enum ShellSoundEvent: String, CaseIterable {
 
 @MainActor
 private final class CleanRoomSoundPlayer {
-    private var sounds: [ShellSoundEvent: NSSound]
+    private let audioEngine = AVAudioEngine()
+    private var buffers: [ShellSoundEvent: AVAudioPCMBuffer] = [:]
+    private var sfxPlayers: [AVAudioPlayerNode] = []
+    private var nextSfxIndex = 0
+    private var enginePlayers: [AVAudioPlayerNode] = []
+    private var engineVarispeeds: [AVAudioUnitVarispeed] = []
+    private var engineVolumes: [Float] = [0, 0, 0, 0]
+    private var isMuted = false
+    private let playerDetune: [Float] = [0.97, 1.00, 1.03, 1.06]
 
     init() {
-        var loaded: [ShellSoundEvent: NSSound] = [:]
         for event in ShellSoundEvent.allCases {
-            if let url = shellResourceBundle?.url(forResource: event.rawValue, withExtension: "wav"),
-               let sound = NSSound(contentsOf: url, byReference: false) {
-                switch event {
-                case .cue:
-                    sound.volume = 0.35
-                case .engineRestart:
-                    sound.volume = 0.45
-                default:
-                    sound.volume = 0.55
-                }
-                loaded[event] = sound
-            }
+            guard let url = shellResourceBundle?.url(forResource: event.rawValue, withExtension: "wav"),
+                  let buffer = Self.loadBuffer(from: url) else { continue }
+            buffers[event] = buffer
         }
-        sounds = loaded
+
+        let monoFormat = buffers[.engineLoop]?.format
+            ?? buffers[.shot]?.format
+            ?? AVAudioFormat(standardFormatWithSampleRate: 22_050, channels: 1)
+
+        for _ in 0..<8 {
+            let player = AVAudioPlayerNode()
+            audioEngine.attach(player)
+            audioEngine.connect(player, to: audioEngine.mainMixerNode, format: monoFormat)
+            sfxPlayers.append(player)
+        }
+
+        for _ in 0..<4 {
+            let player = AVAudioPlayerNode()
+            let varispeed = AVAudioUnitVarispeed()
+            varispeed.rate = 1.0
+            player.volume = 0
+            audioEngine.attach(player)
+            audioEngine.attach(varispeed)
+            audioEngine.connect(player, to: varispeed, format: monoFormat)
+            audioEngine.connect(varispeed, to: audioEngine.mainMixerNode, format: monoFormat)
+            enginePlayers.append(player)
+            engineVarispeeds.append(varispeed)
+        }
+
+        do {
+            try audioEngine.start()
+            if let loopBuffer = buffers[.engineLoop] {
+                for player in enginePlayers {
+                    player.scheduleBuffer(loopBuffer, at: nil, options: .loops)
+                    player.play()
+                }
+            }
+        } catch {
+            // Audio hardware unavailable; continue silently.
+        }
+    }
+
+    private static func loadBuffer(from url: URL) -> AVAudioPCMBuffer? {
+        guard let file = try? AVAudioFile(forReading: url) else { return nil }
+        let frameCount = AVAudioFrameCount(file.length)
+        guard frameCount > 0,
+              let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frameCount) else {
+            return nil
+        }
+        do {
+            try file.read(into: buffer)
+            return buffer
+        } catch {
+            return nil
+        }
+    }
+
+    func setMuted(_ muted: Bool) {
+        isMuted = muted
+        audioEngine.mainMixerNode.outputVolume = muted ? 0 : 1
+        if muted {
+            silenceEngines()
+        }
     }
 
     func play(_ event: ShellSoundEvent) {
-        guard let sound = sounds[event] else { return }
-        sound.stop()
-        sound.currentTime = 0
-        sound.play()
+        guard !isMuted,
+              audioEngine.isRunning,
+              let buffer = buffers[event],
+              !sfxPlayers.isEmpty else { return }
+        let player = sfxPlayers[nextSfxIndex % sfxPlayers.count]
+        nextSfxIndex += 1
+        switch event {
+        case .cue:
+            player.volume = 0.42
+        case .engineRestart:
+            player.volume = 0.50
+        case .recovery:
+            player.volume = 0.55
+        case .crash:
+            player.volume = 0.72
+        case .shot:
+            player.volume = 0.52
+        default:
+            player.volume = 0.55
+        }
+        player.scheduleBuffer(buffer, at: nil, options: .interrupts)
+        if !player.isPlaying {
+            player.play()
+        }
+    }
+
+    func updateEngines(planes: [CombatPlaneState], active: Bool) {
+        guard audioEngine.isRunning else { return }
+        let runningCount = active && !isMuted
+            ? planes.filter { isEngineRunning(for: $0) }.count
+            : 0
+        let baseGain: Float = runningCount > 0 ? Float(0.16 / sqrt(Double(runningCount))) : 0
+
+        for index in 0..<enginePlayers.count {
+            let plane = planes.first { $0.playerID == index }
+            let shouldRun = active && !isMuted && (plane.map(isEngineRunning) ?? false)
+            let targetVolume: Float = shouldRun ? baseGain : 0
+            let current = engineVolumes[index]
+            let smoothing: Float = shouldRun ? 0.25 : 0.40
+            let nextVolume = abs(targetVolume - current) < 0.004 ? targetVolume : current + (targetVolume - current) * smoothing
+            engineVolumes[index] = nextVolume
+            enginePlayers[index].volume = nextVolume
+
+            if shouldRun, let speed = plane?.originalFlight?.speed {
+                // Recovered Amiga pitch formula (0x00c4fc5e): period = 0x27c - (speed >> 1).
+                let period = Double(max(200, 0x27C - (speed >> 1)))
+                let rate = Float(Double(0x27C) / period) * playerDetune[index % playerDetune.count]
+                engineVarispeeds[index].rate = max(0.75, min(2.6, rate))
+            }
+        }
+    }
+
+    func silenceEngines() {
+        for index in 0..<enginePlayers.count {
+            engineVolumes[index] = 0
+            enginePlayers[index].volume = 0
+        }
+    }
+
+    private func isEngineRunning(for plane: CombatPlaneState) -> Bool {
+        guard plane.isAlive, let mode = plane.originalFlight?.mode else { return false }
+        return mode == .runway || mode == .flight
     }
 }
 
@@ -80,6 +196,7 @@ private enum DogfightKeyCode: UInt16 {
     case j = 38
     case k = 40
     case l = 37
+    case m = 46
     case p = 35
     case q = 12
     case r = 15
@@ -236,6 +353,8 @@ final class DogfightMacShellAppDelegate: NSObject, NSApplicationDelegate {
 final class DogfightShellViewModel: ObservableObject {
     @Published var matchState: MatchState
     @Published var showingTitleScreen: Bool
+    @Published var selectedVictoryMode: MatchConfig.VictoryMode = .livesElimination
+    @Published var isMuted: Bool = false
     @Published var clouds: [CloudDef] = [
         CloudDef(x: 0.12, y: 0.34, speed: 0.0028, width: 0.130, height: 0.072),
         CloudDef(x: 0.39, y: 0.39, speed: 0.0036, width: 0.150, height: 0.084),
@@ -336,7 +455,10 @@ final class DogfightShellViewModel: ObservableObject {
         let elapsed = now.timeIntervalSince(lastTickTime ?? now)
         lastTickTime = now
         let dt = min(elapsed, 0.1)
-        guard !isPaused else { return }
+        guard !isPaused else {
+            soundPlayer.silenceEngines()
+            return
+        }
 
         for i in clouds.indices {
             clouds[i].x -= clouds[i].speed * dt
@@ -356,7 +478,13 @@ final class DogfightShellViewModel: ObservableObject {
             simulationAccumulator = 0
         }
 
+        soundPlayer.updateEngines(
+            planes: matchState.combat.planes,
+            active: !showingTitleScreen && matchState.phase == .running && !isPaused
+        )
+
         if matchState.phase == .finished {
+            soundPlayer.silenceEngines()
             timer?.invalidate()
             timer = nil
         }
@@ -376,7 +504,9 @@ final class DogfightShellViewModel: ObservableObject {
 
     private func playSounds(for result: MatchStepResult, previousPlanes: [Int: CombatPlaneState]) {
         if result.bulletsFired > 0 {
-            soundPlayer.play(.shot)
+            for _ in 0..<min(2, result.bulletsFired) {
+                soundPlayer.play(.shot)
+            }
         }
 
         if !result.hits.isEmpty {
@@ -401,6 +531,16 @@ final class DogfightShellViewModel: ObservableObject {
                 soundPlayer.play(.crash)
             }
         }
+
+        if result.finished, result.state.winnerPlayerID != nil {
+            soundPlayer.silenceEngines()
+            soundPlayer.play(.cue)
+        }
+    }
+
+    func toggleMute() {
+        isMuted.toggle()
+        soundPlayer.setMuted(isMuted)
     }
 
     func keyDown(with event: NSEvent) {
@@ -505,6 +645,7 @@ final class DogfightShellViewModel: ObservableObject {
              DogfightKeyCode.f3.rawValue,
              DogfightKeyCode.f4.rawValue,
              DogfightKeyCode.f5.rawValue,
+             DogfightKeyCode.m.rawValue,
              DogfightKeyCode.p.rawValue,
              DogfightKeyCode.escape.rawValue:
             return true
@@ -525,8 +666,13 @@ final class DogfightShellViewModel: ObservableObject {
             cycleSeatAssignment(3)
         case DogfightKeyCode.f5.rawValue:
             readyActiveSeats()
+        case DogfightKeyCode.m.rawValue:
+            cycleVictoryMode()
         case DogfightKeyCode.p.rawValue:
             isPaused.toggle()
+            if isPaused {
+                soundPlayer.silenceEngines()
+            }
         case DogfightKeyCode.escape.rawValue:
             restart()
         default:
@@ -555,8 +701,35 @@ final class DogfightShellViewModel: ObservableObject {
         matchState.seats[index].isReady = false
     }
 
+    func cycleVictoryMode() {
+        guard matchState.phase == .waiting else { return }
+        switch selectedVictoryMode {
+        case .livesElimination:
+            selectedVictoryMode = .killLimit
+        case .killLimit:
+            selectedVictoryMode = .timeLimit
+        case .timeLimit:
+            selectedVictoryMode = .livesElimination
+        }
+    }
+
+    func victoryModeLabel() -> String {
+        switch selectedVictoryMode {
+        case .livesElimination:
+            return "10 LIVES (PARITY)"
+        case .killLimit:
+            return "10 KILLS"
+        case .timeLimit:
+            return "3 MIN TIME"
+        }
+    }
+
     private func readyActiveSeats() {
         guard matchState.phase == .waiting else { return }
+        matchModel.config.victoryMode = selectedVictoryMode
+        matchModel.config.killLimit = 10
+        matchModel.config.timeLimit = 180
+        matchState.timeRemaining = matchModel.config.timeLimit
         for index in matchState.seats.indices {
             matchState.seats[index].isReady = matchState.seats[index].isActive
         }
@@ -565,10 +738,15 @@ final class DogfightShellViewModel: ObservableObject {
     }
 
     func restart() {
+        soundPlayer.silenceEngines()
+        let keptMode = selectedVictoryMode
         let fresh = DogfightShellViewModel()
         matchState = fresh.matchState
         showingTitleScreen = fresh.showingTitleScreen
+        selectedVictoryMode = keptMode
         matchModel = fresh.matchModel
+        matchModel.config.victoryMode = keptMode
+        matchState.timeRemaining = matchModel.config.timeLimit
         pressedKeys = fresh.pressedKeys
         controlAssignments = fresh.controlAssignments
         isPaused = false
@@ -586,7 +764,7 @@ final class DogfightShellViewModel: ObservableObject {
     }
 
     func bindingsSummary() -> String {
-        "F1-F4 assign controls   F5 start   P pause   Esc restart   Cmd+Q quit"
+        "F1-F4 assign   M mode   F5 start   P pause   Esc restart   Cmd+Q quit"
     }
 
     func assignmentLabel(for playerID: Int) -> String {
@@ -628,6 +806,10 @@ struct DogfightShellView: View {
                     .overlay {
                         if viewModel.matchState.phase == .waiting {
                             setupPanel
+                        } else if viewModel.matchState.phase == .running && viewModel.paused() {
+                            pauseOverlay
+                        } else if viewModel.matchState.phase == .finished {
+                            gameOverOverlay
                         }
                     }
                     footer
@@ -637,6 +819,9 @@ struct DogfightShellView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .toolbar {
+            Button(viewModel.isMuted ? "Unmute" : "Mute") {
+                viewModel.toggleMute()
+            }
             Button("Restart") {
                 viewModel.restart()
             }
@@ -708,30 +893,39 @@ struct DogfightShellView: View {
         case .waiting:
             label = "Waiting"
         case .running:
-            label = viewModel.paused() ? "Paused" : "Running"
+            if viewModel.paused() {
+                label = "Paused"
+            } else if viewModel.selectedVictoryMode == .timeLimit {
+                let remaining = max(0, Int(ceil(state.timeRemaining)))
+                label = String(format: "Running %02d:%02d", remaining / 60, remaining % 60)
+            } else {
+                label = "Running"
+            }
         case .finished:
             if let winner = state.winnerPlayerID {
                 label = "Winner: P\(winner + 1)"
             } else {
-                label = "Finished"
+                label = "Draw"
             }
         }
 
-        return Text(label)
+        return Text(viewModel.isMuted ? "\(label) [Muted]" : label)
             .font(.system(size: 12, weight: .bold, design: .monospaced))
             .foregroundStyle(.white)
     }
 
     private var footer: some View {
         GeometryReader { proxy in
-            let lives = viewModel.lives()
+            let values = viewModel.selectedVictoryMode == .livesElimination
+                ? viewModel.lives()
+                : viewModel.scores()
             let width = proxy.size.width
             // Recovered Amiga HUD byte offsets 0x2762, 0x276e, 0x2778, 0x2784 on 336 px wide screen.
             let hudFractions: [CGFloat] = [0.095, 0.381, 0.619, 0.905]
             ZStack(alignment: .bottomLeading) {
                 ForEach(viewModel.seatSummary(), id: \.playerID) { seat in
                     let fraction = hudFractions[seat.playerID % hudFractions.count]
-                    Text("\(lives[seat.playerID] ?? 0)")
+                    Text("\(values[seat.playerID] ?? 0)")
                         .font(.system(size: 32, weight: .black, design: .monospaced))
                         .foregroundStyle(seat.isActive ? .white : .white.opacity(0.28))
                         .position(x: width * fraction, y: 24)
@@ -740,6 +934,47 @@ struct DogfightShellView: View {
         }
         .frame(height: 48)
         .background(Color(red: 0.46, green: 0.98, blue: 0.30))
+    }
+
+    private var pauseOverlay: some View {
+        VStack(spacing: 12) {
+            Text(";; PAUSED ;;")
+                .font(.system(size: 36, weight: .black, design: .monospaced))
+                .foregroundStyle(.yellow)
+            Text("PRESS P TO RESUME   ESC TO RESTART")
+                .font(.system(size: 16, weight: .bold, design: .monospaced))
+                .foregroundStyle(.white)
+        }
+        .padding(.horizontal, 28)
+        .padding(.vertical, 20)
+        .background(Color.black.opacity(0.84))
+        .overlay(Rectangle().stroke(Color.white.opacity(0.8), lineWidth: 2))
+    }
+
+    private var gameOverOverlay: some View {
+        let winner = viewModel.matchState.winnerPlayerID
+        return VStack(spacing: 12) {
+            Text("GAME OVER")
+                .font(.system(size: 46, weight: .black, design: .monospaced))
+                .foregroundStyle(.yellow)
+            if let winner {
+                Text("PLAYER \(winner + 1) IS THE WINNER")
+                    .font(.system(size: 26, weight: .black, design: .monospaced))
+                    .foregroundStyle(playerColor(for: winner))
+            } else {
+                Text("IT'S A DRAW")
+                    .font(.system(size: 26, weight: .black, design: .monospaced))
+                    .foregroundStyle(.white)
+            }
+            Divider().background(Color.white.opacity(0.45))
+            Text("PRESS ESC TO RESTART")
+                .font(.system(size: 16, weight: .bold, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.9))
+        }
+        .padding(.horizontal, 34)
+        .padding(.vertical, 24)
+        .background(Color.black.opacity(0.86))
+        .overlay(Rectangle().stroke(Color.white.opacity(0.85), lineWidth: 2))
     }
 
     private var setupPanel: some View {
@@ -757,6 +992,18 @@ struct DogfightShellView: View {
                     Text(viewModel.assignmentLabel(for: seat.playerID))
                         .font(.system(size: 18, weight: .semibold, design: .monospaced))
                 }
+            }
+            Divider().background(Color.white.opacity(0.45))
+            HStack(spacing: 12) {
+                Text("M")
+                    .font(.system(size: 18, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.yellow)
+                Button(viewModel.victoryModeLabel()) {
+                    viewModel.cycleVictoryMode()
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 18, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.white)
             }
             Divider().background(Color.white.opacity(0.45))
             Text("F5 START")
@@ -815,7 +1062,13 @@ struct DogfightShellView: View {
                     spriteSize: CGSize(width: spriteW, height: spriteH)
                 )
             } else if plane.originalFlight?.mode == .exploding {
-                drawExplosion(in: context, at: point, counter: plane.originalFlight?.counter ?? 0, color: playerColor(for: plane.playerID))
+                drawExplosion(
+                    in: context,
+                    at: point,
+                    counter: plane.originalFlight?.counter ?? 0,
+                    heading: plane.originalFlight?.heading ?? 0x7F,
+                    color: playerColor(for: plane.playerID)
+                )
             }
         }
 
@@ -835,17 +1088,6 @@ struct DogfightShellView: View {
 
         // Clouds drawn last so they occlude planes and bullets.
         drawClouds(in: context, size: size, clouds: viewModel.clouds)
-
-        if state.phase == .finished {
-            let message = state.winnerPlayerID.map { "Winner: P\($0 + 1)" } ?? "Match Over"
-            context.draw(
-                Text(message)
-                    .font(.system(size: 32, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white),
-                at: CGPoint(x: size.width * 0.5, y: size.height * 0.5),
-                anchor: .center
-            )
-        }
     }
 
     private func drawPlane(
@@ -930,15 +1172,24 @@ struct DogfightShellView: View {
         return angle >= 0 ? angle - .pi : angle + .pi
     }
 
-    private func drawExplosion(in context: GraphicsContext, at point: CGPoint, counter: Int, color: Color) {
+    private func drawExplosion(in context: GraphicsContext, at point: CGPoint, counter: Int, heading: UInt8, color: Color) {
+        // Recovered Amiga crash flash colors from 0x00c4fb8e..0x00c4fb9a: $000, $fe0, $f10.
+        let flashPalette: [Color] = [
+            Color(red: 0xFF / 255.0, green: 0xEE / 255.0, blue: 0x00 / 255.0),
+            Color(red: 0xFF / 255.0, green: 0x11 / 255.0, blue: 0x00 / 255.0),
+            Color.black
+        ]
+        let flashIndex = ((Int(heading) >> 3) + max(0, counter)) % flashPalette.count
+        let primary = flashPalette[flashIndex]
+        let secondary = flashPalette[(flashIndex + 1) % flashPalette.count]
         let phase = CGFloat(max(0, min(4, counter))) / 4.0
         let radius = 18 + (1.0 - phase) * 34
         let outer = Path(ellipseIn: CGRect(x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2))
-        let innerRadius = max(6, radius * 0.42)
+        let innerRadius = max(6, radius * 0.44)
         let inner = Path(ellipseIn: CGRect(x: point.x - innerRadius, y: point.y - innerRadius, width: innerRadius * 2, height: innerRadius * 2))
-        context.fill(outer, with: .color(Color(red: 1.0, green: 0.34, blue: 0.12).opacity(0.34 + Double(phase) * 0.24)))
-        context.stroke(outer, with: .color(color.opacity(0.8)), lineWidth: 3)
-        context.fill(inner, with: .color(Color(red: 1.0, green: 0.88, blue: 0.32).opacity(0.68)))
+        context.fill(outer, with: .color(secondary.opacity(0.68)))
+        context.stroke(outer, with: .color(color.opacity(0.85)), lineWidth: 2.5)
+        context.fill(inner, with: .color(primary.opacity(0.92)))
     }
 
     private func sign(of value: Double) -> Double {
@@ -1071,10 +1322,10 @@ struct DogfightShellView: View {
 
     private func playerColor(for playerID: Int) -> Color {
         switch playerID {
-        case 0: return Color(red: 0.20, green: 0.48, blue: 1.0)
-        case 1: return Color(red: 0.94, green: 0.16, blue: 0.12)
-        case 2: return Color(red: 1.0, green: 0.86, blue: 0.10)
-        default: return Color(red: 0.92, green: 0.92, blue: 0.96)
+        case 0: return Color(red: 0.16, green: 0.48, blue: 0.98) // Blue
+        case 1: return Color(red: 1.00, green: 0.56, blue: 0.08) // Orange
+        case 2: return Color(red: 0.18, green: 0.80, blue: 0.24) // Green
+        default: return Color(red: 0.68, green: 0.30, blue: 0.96) // Purple
         }
     }
 }

@@ -64,15 +64,17 @@ sample bytes. Regenerate them from the repository root with:
 python3 tools/generate_cleanroom_assets.py
 ```
 
-This writes procedural replacement WAV files into
+This writes procedural 16-bit 22,050 Hz mono replacement WAV files into
 `PhysicsPrototype/Sources/DogfightMacShell/Resources/Audio/`. The generator uses
 the recovered original roles and approximate durations as reference only:
 
+- `dfx_engine_loop.wav`: seamless loopable biplane prop engine hum (4 independent `AVAudioEngine` channels pitch-tracked to `0x27c - (speed >> 1)`).
 - `dfx_launch.wav`: runway/pre-launch arming cue.
 - `dfx_shot.wav`: projectile fire cue.
-- `dfx_recovery.wav`: stall/recovery flutter cue.
+- `dfx_recovery.wav`: stall/recovery sputter cue (engine cuts silent in stall).
+- `dfx_engine_restart.wav`: engine-catch cue on recovery exit.
 - `dfx_crash.wav`: crash/explosion cue.
-- `dfx_cue.wav`: short match-start cue.
+- `dfx_cue.wav`: start and `GAME OVER` winner fanfare cue.
 
 The Mac shell also uses clean-room vector drawing for the biplanes, projectiles,
 terrain, clouds, and explosion feedback rather than importing original sprites.
