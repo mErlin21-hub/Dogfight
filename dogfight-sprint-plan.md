@@ -8,7 +8,7 @@ This plan incorporates all collected findings, including live vAmiga runtime val
 |--------|--------|
 | Sprint 1: Flight Parity Lock | ✅ Complete — 5/5 tests passing (2026-07-06) — Q-quit removed (conflicts WASD) |
 | Sprint 2: Match Flow Parity | ✅ Complete — 9/9 tests passing (2026-07-06) — moving clouds with occlusion added |
-| Sprint 3: Scale and Validation | 🟨 In progress — controller routing, parity lifecycle checks, headless 4-player stress tests, `plane_3.png` RGBA sprite fix, unified 4-player palette, `;; PAUSED ;;` / `GAME OVER` / `IT'S A DRAW` overlays, `$000`/`$fe0`/`$f10` explosion flash, and pre-match Victory Mode selector (`M`) implemented; physical 2-4 player stress pass remains |
+| Sprint 3: Scale and Validation | ✅ Complete — 4-player playtest signed off (2026-12-25); added live controller press-to-join, 3-key keyboard layouts, Mac-friendly `1`-`4`/`Space` lobby controls, forgiving hangar hitboxes, prettier hangars, Dynamic Wind, and cleaned menu copy |
 
 ## Why emulator runtime matters
 

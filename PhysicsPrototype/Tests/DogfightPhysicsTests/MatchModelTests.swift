@@ -845,4 +845,60 @@ final class MatchModelTests: XCTestCase {
         XCTAssertEqual(awards[2].title, "KAMIKAZE")
         XCTAssertEqual(awards[2].playerID, 1)
     }
+
+    func testForgivingHangarHitboxAllowsGrazingRoofEavesWhileCenterImpactCrashes() {
+        let model = FlightModelOriginal()
+        // Just inside the old un-inset outer eave (x = 152 px, y = 222 px): should now clear.
+        let eaveGraze = FlightOriginalState(
+            x: FlightModelOriginal.worldXMin + (148 << 7),
+            y: FlightModelOriginal.worldYMin + (222 << 7),
+            speed: 0x0180,
+            heading: 0x60,
+            collisionWord: FlightModelOriginal.collisionWord(playerID: 0),
+            mode: .flight
+        )
+        XCTAssertFalse(model.overlapsHangar(eaveGraze))
+
+        // Direct hit into the center hangar wall should still trigger collision.
+        let wallHit = FlightOriginalState(
+            x: FlightModelOriginal.worldXMin + (168 << 7),
+            y: FlightModelOriginal.worldYMax,
+            speed: 0x0180,
+            heading: 0x60,
+            collisionWord: FlightModelOriginal.collisionWord(playerID: 0),
+            mode: .flight
+        )
+        XCTAssertTrue(model.overlapsHangar(wallHit))
+    }
+
+    func testDynamicWindVariesDirectionAndDeflectsAirbornePlanesAndBullets() {
+        var combatModel = CombatModel()
+        combatModel.config.isDynamicWindEnabled = true
+        let originalModel = FlightModelOriginal()
+        var windValues: [Int] = []
+        var state = CombatState(planes: [
+            CombatPlaneState(
+                playerID: 0,
+                flight: originalModel.toFlightState(FlightOriginalState(x: 0x7000, y: 0x4000, speed: 0, heading: 0x60, mode: .flight)),
+                originalFlight: FlightOriginalState(x: 0x7000, y: 0x4000, speed: 0, heading: 0x60, mode: .flight),
+                phase: .flying
+            )
+        ])
+
+        for _ in 0..<3000 {
+            let result = combatModel.step(state: state, inputs: [:], deltaTime: 1.0 / 50.0)
+            state = result.state
+            windValues.append(state.currentWindFixedPerTick)
+        }
+
+        XCTAssertTrue(windValues.contains(where: { $0 > 50 }), "Dynamic wind should reach strong rightward gusts")
+        XCTAssertTrue(windValues.contains(where: { $0 < -50 }), "Dynamic wind should reach strong leftward gusts")
+        for i in 1..<windValues.count {
+            XCTAssertLessThanOrEqual(abs(windValues[i] - windValues[i - 1]), 1, "Dynamic wind should change gradually (<= 1 unit per 50 Hz tick)")
+        }
+
+        let origBullet = FlightOriginalProjectile(x: 0x4000, y: 0x3000, vx: 0x0200, vy: 0)
+        let shifted = originalModel.stepProjectile(origBullet, windFixedX: -30)
+        XCTAssertEqual(shifted?.x, 0x4000 + 0x0200 - 30)
+    }
 }

@@ -25,8 +25,10 @@ public struct CombatConfig: Sendable {
     public var safeSpawnDistance: Double = 180
     public var respawnAttempts: Int = 24
     public var startingLives: Int = 10
-    /// Optional crosswind drift in original fixed-point X units per 50 Hz tick (0 = Classic Parity).
+    /// Optional static crosswind drift in original fixed-point X units per 50 Hz tick (0 = off).
     public var crosswindFixedPerTick: Int = 0
+    /// Enables smooth bidirectional gusting wind that shifts speed and direction over time.
+    public var isDynamicWindEnabled: Bool = false
 
     public init() {}
 }
@@ -112,10 +114,19 @@ public struct CombatBullet: Equatable, Sendable {
 public struct CombatState: Equatable, Sendable {
     public var planes: [CombatPlaneState]
     public var bullets: [CombatBullet]
+    public var windElapsed: Double
+    public var currentWindFixedPerTick: Int
 
-    public init(planes: [CombatPlaneState], bullets: [CombatBullet] = []) {
+    public init(
+        planes: [CombatPlaneState],
+        bullets: [CombatBullet] = [],
+        windElapsed: Double = 0,
+        currentWindFixedPerTick: Int = 0
+    ) {
         self.planes = planes
         self.bullets = bullets
+        self.windElapsed = windElapsed
+        self.currentWindFixedPerTick = currentWindFixedPerTick
     }
 }
 
@@ -156,6 +167,15 @@ public struct CombatModel: Sendable {
         var respawns: [CombatRespawn] = []
         var bulletsFired = 0
 
+        if config.isDynamicWindEnabled {
+            next.windElapsed += dt
+            let wave = sin(next.windElapsed * 0.11) * 0.72 + sin(next.windElapsed * 0.24 + 0.9) * 0.28
+            next.currentWindFixedPerTick = Int((wave * 110.0).rounded())
+        } else {
+            next.currentWindFixedPerTick = config.crosswindFixedPerTick
+        }
+        let activeWind = next.currentWindFixedPerTick
+
         for index in next.planes.indices {
             var plane = next.planes[index]
             let input = inputs[plane.playerID] ?? CombatInput()
@@ -168,7 +188,8 @@ public struct CombatModel: Sendable {
                     if let projectile = stepOriginalFlight(
                         &plane,
                         input: input,
-                        projectileSlotAvailable: activeProjectileCount < 2
+                        projectileSlotAvailable: activeProjectileCount < 2,
+                        windFixedX: activeWind
                     ) {
                         let mappedProjectile = originalFlightModel.toFlightProjectile(projectile)
                         next.bullets.append(
@@ -239,7 +260,7 @@ public struct CombatModel: Sendable {
             bullet.age += dt
             bullet.distanceTraveled += displacement.length
             if let orig = bullet.originalProjectile {
-                if let stepped = originalFlightModel.stepProjectile(orig) {
+                if let stepped = originalFlightModel.stepProjectile(orig, windFixedX: activeWind / 3) {
                     let mapped = originalFlightModel.toFlightProjectile(stepped)
                     bullet.originalProjectile = stepped
                     bullet.position = mapped.position
@@ -398,7 +419,8 @@ public struct CombatModel: Sendable {
     private func stepOriginalFlight(
         _ plane: inout CombatPlaneState,
         input: CombatInput,
-        projectileSlotAvailable: Bool
+        projectileSlotAvailable: Bool,
+        windFixedX: Int
     ) -> FlightOriginalProjectile? {
         guard let originalState = plane.originalFlight else { return nil }
         let turnControl: Int
@@ -423,8 +445,8 @@ public struct CombatModel: Sendable {
             environmentCollisionMask: hangarMask
         )
         var stepped = result.state
-        if config.crosswindFixedPerTick != 0 && (stepped.mode == .flight || stepped.mode == .recovery) {
-            stepped.x += config.crosswindFixedPerTick
+        if windFixedX != 0 && (stepped.mode == .flight || stepped.mode == .recovery) {
+            stepped.x += windFixedX
         }
         stepped.x = originalFlightModel.wrapWorldX(stepped.x)
         plane.originalFlight = stepped

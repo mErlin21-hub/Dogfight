@@ -50,6 +50,10 @@ private enum DogfightKeyCode: UInt16 {
     case v = 9
     case w = 13
     case y = 16
+    case one = 18
+    case two = 19
+    case three = 20
+    case four = 21
     case returnKey = 36
     case leftArrow = 123
     case rightArrow = 124
@@ -66,8 +70,7 @@ private enum DogfightKeyCode: UInt16 {
 private struct PlayerBindings {
     let turnLeft: Set<UInt16>
     let turnRight: Set<UInt16>
-    let thrust: Set<UInt16>
-    let fire: Set<UInt16>
+    let action: Set<UInt16>
 }
 
 private enum ControlAssignment: Hashable {
@@ -77,10 +80,10 @@ private enum ControlAssignment: Hashable {
 
     var label: String {
         switch self {
-        case .keyboard(0): return "KEYS A/D/W/SPACE"
-        case .keyboard(1): return "CURSORS/RETURN"
-        case .keyboard(2): return "KEYS J/L/I/U"
-        case .keyboard(3): return "KEYS F/H/T/Y"
+        case .keyboard(0): return "KEYS A / D / W"
+        case .keyboard(1): return "ARROWS ← / → / ↑"
+        case .keyboard(2): return "KEYS J / L / I"
+        case .keyboard(3): return "KEYS F / H / T"
         case .keyboard(let index): return "KEYBOARD \(index + 1)"
         case .controller: return "CONTROLLER"
         case .outToLunch: return "OUT TO LUNCH"
@@ -96,26 +99,22 @@ private let controlBindings: [Int: PlayerBindings] = [
     0: PlayerBindings(
         turnLeft: [DogfightKeyCode.a.rawValue],
         turnRight: [DogfightKeyCode.d.rawValue],
-        thrust: [DogfightKeyCode.w.rawValue],
-        fire: [DogfightKeyCode.space.rawValue]
+        action: [DogfightKeyCode.w.rawValue]
     ),
     1: PlayerBindings(
         turnLeft: [DogfightKeyCode.leftArrow.rawValue],
         turnRight: [DogfightKeyCode.rightArrow.rawValue],
-        thrust: [DogfightKeyCode.upArrow.rawValue],
-        fire: [DogfightKeyCode.returnKey.rawValue]
+        action: [DogfightKeyCode.upArrow.rawValue]
     ),
     2: PlayerBindings(
         turnLeft: [DogfightKeyCode.j.rawValue],
         turnRight: [DogfightKeyCode.l.rawValue],
-        thrust: [DogfightKeyCode.i.rawValue],
-        fire: [DogfightKeyCode.u.rawValue]
+        action: [DogfightKeyCode.i.rawValue]
     ),
     3: PlayerBindings(
         turnLeft: [DogfightKeyCode.f.rawValue],
         turnRight: [DogfightKeyCode.h.rawValue],
-        thrust: [DogfightKeyCode.t.rawValue],
-        fire: [DogfightKeyCode.y.rawValue]
+        action: [DogfightKeyCode.t.rawValue]
     )
 ]
 
@@ -244,9 +243,10 @@ final class DogfightShellViewModel: ObservableObject {
     @Published var showingTitleScreen: Bool
     @Published var selectedVictoryMode: MatchConfig.VictoryMode = .livesElimination
     @Published var selectedSkyTheme: SkyTheme = .classicCobalt
-    @Published var selectedArenaTwist: ArenaTwist = .classicParity
+    @Published var selectedArenaTwist: ArenaTwist = .standard
     @Published var sessionWins: [Int: Int] = [:]
     @Published var matchAwards: [MatchAward] = []
+    @Published var connectedControllerCount: Int = GCController.controllers().count
     @Published private(set) var frameTick: UInt64 = 0
     @Published var isMuted: Bool = false
     var pulsePhase: Double = 0
@@ -268,6 +268,7 @@ final class DogfightShellViewModel: ObservableObject {
     private var lastTickTime: Date?
     private var isPaused: Bool
     private var matchStats: [Int: MatchPlayerStats] = [:]
+    private var controllerObservers: [NSObjectProtocol] = []
     private let soundPlayer: CleanRoomSoundPlayer
     let planeSprites: [Int: NSImage]
 
@@ -333,6 +334,104 @@ final class DogfightShellViewModel: ObservableObject {
             }
         }
         planeSprites = sprites
+        observeControllers()
+    }
+
+    private func observeControllers() {
+        let nc = NotificationCenter.default
+        let onConnect = nc.addObserver(forName: .GCControllerDidConnect, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let controllers = GCController.controllers()
+                self.connectedControllerCount = controllers.count
+                for controller in controllers {
+                    self.installLobbyHandlers(on: controller)
+                }
+            }
+        }
+        let onDisconnect = nc.addObserver(forName: .GCControllerDidDisconnect, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.connectedControllerCount = GCController.controllers().count
+                self.frameTick &+= 1
+            }
+        }
+        controllerObservers = [onConnect, onDisconnect]
+        for controller in GCController.controllers() {
+            installLobbyHandlers(on: controller)
+        }
+    }
+
+    private func installLobbyHandlers(on controller: GCController) {
+        if let pad = controller.extendedGamepad {
+            let joinHandler: GCControllerButtonValueChangedHandler = { [weak self, weak controller] _, _, pressed in
+                guard pressed, let controller else { return }
+                MainActor.assumeIsolated {
+                    self?.handleControllerActionPress(controller)
+                }
+            }
+            pad.buttonA.pressedChangedHandler = joinHandler
+            pad.buttonB.pressedChangedHandler = joinHandler
+            pad.buttonMenu.pressedChangedHandler = { [weak self] _, _, pressed in
+                guard pressed else { return }
+                MainActor.assumeIsolated {
+                    self?.handleControllerMenuPress()
+                }
+            }
+        } else if let pad = controller.microGamepad {
+            pad.buttonA.pressedChangedHandler = { [weak self, weak controller] _, _, pressed in
+                guard pressed, let controller else { return }
+                MainActor.assumeIsolated {
+                    self?.handleControllerActionPress(controller)
+                }
+            }
+            pad.buttonMenu.pressedChangedHandler = { [weak self] _, _, pressed in
+                guard pressed else { return }
+                MainActor.assumeIsolated {
+                    self?.handleControllerMenuPress()
+                }
+            }
+        }
+    }
+
+    private func handleControllerActionPress(_ controller: GCController) {
+        if showingTitleScreen {
+            showingTitleScreen = false
+            soundPlayer.play(.cue, pan: 0)
+            return
+        }
+        guard matchState.phase == .waiting else { return }
+        if controlAssignments.values.contains(.controller(controller)) {
+            return
+        }
+        // Claim the first OUT TO LUNCH seat, or fallback to the last seat if all are active keyboards.
+        let targetID = matchState.seats
+            .sorted { $0.playerID < $1.playerID }
+            .first { !$0.isActive }?.playerID
+            ?? matchState.seats.sorted { $0.playerID < $1.playerID }.last?.playerID
+        guard let playerID = targetID,
+              let index = matchState.seats.firstIndex(where: { $0.playerID == playerID }) else { return }
+        controlAssignments[playerID] = .controller(controller)
+        matchState.seats[index].isActive = true
+        matchState.seats[index].isReady = false
+        soundPlayer.play(.launch, pan: CleanRoomSoundPlayer.pan(forArenaX: Double(playerID) * 480.0 + 240.0))
+        frameTick &+= 1
+    }
+
+    private func handleControllerMenuPress() {
+        if showingTitleScreen {
+            showingTitleScreen = false
+            soundPlayer.play(.cue, pan: 0)
+        } else if matchState.phase == .waiting {
+            readyActiveSeats()
+        } else if matchState.phase == .running {
+            isPaused.toggle()
+            if isPaused {
+                soundPlayer.silenceEngines()
+            }
+        } else if matchState.phase == .finished {
+            restart()
+        }
     }
 
     func start() {
@@ -351,7 +450,30 @@ final class DogfightShellViewModel: ObservableObject {
     func shutdown() {
         timer?.invalidate()
         timer = nil
+        let nc = NotificationCenter.default
+        for observer in controllerObservers {
+            nc.removeObserver(observer)
+        }
+        controllerObservers.removeAll()
         soundPlayer.stop()
+    }
+
+    /// Normalized live wind in -1.0 ... +1.0 (negative = blowing left, positive = blowing right).
+    func currentWindNormalized() -> Double {
+        guard selectedArenaTwist == .dynamicWind else {
+            return -0.25
+        }
+        return max(-1.0, min(1.0, Double(matchState.combat.currentWindFixedPerTick) / 110.0))
+    }
+
+    func windReadout() -> String? {
+        guard selectedArenaTwist == .dynamicWind else { return nil }
+        let w = currentWindNormalized()
+        let absW = abs(w)
+        if absW < 0.14 { return "CALM" }
+        let arrows = absW > 0.68 ? 3 : (absW > 0.36 ? 2 : 1)
+        let glyph = w < 0 ? "◀" : "▶"
+        return "WIND " + String(repeating: glyph, count: arrows)
     }
 
     private func tick() {
@@ -364,13 +486,16 @@ final class DogfightShellViewModel: ObservableObject {
             return
         }
 
-        let cloudMult = selectedSkyTheme.cloudSpeedMultiplier * (selectedArenaTwist == .crosswind ? 2.4 : 1.0)
+        let windNorm = currentWindNormalized()
+        let cloudMult = selectedSkyTheme.cloudSpeedMultiplier
+        let cloudBaseSpeed = selectedArenaTwist == .dynamicWind ? (windNorm * 3.8) : -1.0
         for i in clouds.indices {
-            clouds[i].x -= clouds[i].speed * cloudMult * dt
+            clouds[i].x += clouds[i].speed * cloudMult * cloudBaseSpeed * dt
             if clouds[i].x < -0.15 { clouds[i].x += 1.30 }
+            if clouds[i].x > 1.15 { clouds[i].x -= 1.30 }
         }
         pulsePhase += dt
-        effects.step(dt: dt, theme: selectedSkyTheme, crosswindActive: selectedArenaTwist == .crosswind)
+        effects.step(dt: dt, theme: selectedSkyTheme, windStrength: windNorm)
 
         if matchState.phase == .running {
             simulationAccumulator += dt
@@ -618,8 +743,7 @@ final class DogfightShellViewModel: ObservableObject {
     private func input(using bindings: PlayerBindings) -> CombatInput {
         let turnLeft = pressedKeys.hasAny(in: bindings.turnLeft)
         let turnRight = pressedKeys.hasAny(in: bindings.turnRight)
-        let thrusting = pressedKeys.hasAny(in: bindings.thrust)
-        let fire = pressedKeys.hasAny(in: bindings.fire)
+        let action = pressedKeys.hasAny(in: bindings.action)
 
         let turn: Double
         switch (turnLeft, turnRight) {
@@ -631,7 +755,7 @@ final class DogfightShellViewModel: ObservableObject {
             turn = 0
         }
 
-        return CombatInput(flight: FlightInput(turn: turn, thrusting: thrusting, firePressed: fire), fire: fire)
+        return CombatInput(flight: FlightInput(turn: turn, thrusting: action, firePressed: action), fire: action)
     }
 
     private func controllerInput(_ controller: GCController) -> CombatInput {
@@ -643,23 +767,26 @@ final class DogfightShellViewModel: ObservableObject {
             let stickTurn = gamepad.leftThumbstick.xAxis.value
             let dpadTurn = gamepad.dpad.xAxis.value
             let turn = abs(stickTurn) > 0.15 ? stickTurn : dpadTurn
-            let thrusting = gamepad.buttonA.isPressed
-            let fire = gamepad.buttonB.isPressed || gamepad.rightShoulder.isPressed
+            let action = gamepad.buttonA.isPressed
+                || gamepad.buttonB.isPressed
+                || gamepad.buttonX.isPressed
+                || gamepad.rightShoulder.isPressed
+                || gamepad.rightTrigger.isPressed
             return CombatInput(
-                flight: FlightInput(turn: Double(turn), thrusting: thrusting, firePressed: fire),
-                fire: fire
+                flight: FlightInput(turn: Double(turn), thrusting: action, firePressed: action),
+                fire: action
             )
         }
 
         if let gamepad = controller.microGamepad {
-            let fire = gamepad.buttonX.isPressed
+            let action = gamepad.buttonA.isPressed || gamepad.buttonX.isPressed
             return CombatInput(
                 flight: FlightInput(
                     turn: Double(gamepad.dpad.xAxis.value),
-                    thrusting: gamepad.buttonA.isPressed,
-                    firePressed: fire
+                    thrusting: action,
+                    firePressed: action
                 ),
-                fire: fire
+                fire: action
             )
         }
 
@@ -667,6 +794,19 @@ final class DogfightShellViewModel: ObservableObject {
     }
 
     private func isCommandKey(_ keyCode: UInt16) -> Bool {
+        if matchState.phase == .waiting {
+            switch keyCode {
+            case DogfightKeyCode.one.rawValue,
+                 DogfightKeyCode.two.rawValue,
+                 DogfightKeyCode.three.rawValue,
+                 DogfightKeyCode.four.rawValue,
+                 DogfightKeyCode.space.rawValue,
+                 DogfightKeyCode.returnKey.rawValue:
+                return true
+            default:
+                break
+            }
+        }
         switch keyCode {
         case DogfightKeyCode.f1.rawValue,
              DogfightKeyCode.f2.rawValue,
@@ -685,6 +825,28 @@ final class DogfightShellViewModel: ObservableObject {
     }
 
     private func handleCommandKey(_ keyCode: UInt16) -> Bool {
+        if matchState.phase == .waiting {
+            switch keyCode {
+            case DogfightKeyCode.one.rawValue:
+                cycleSeatAssignment(0)
+                return true
+            case DogfightKeyCode.two.rawValue:
+                cycleSeatAssignment(1)
+                return true
+            case DogfightKeyCode.three.rawValue:
+                cycleSeatAssignment(2)
+                return true
+            case DogfightKeyCode.four.rawValue:
+                cycleSeatAssignment(3)
+                return true
+            case DogfightKeyCode.space.rawValue,
+                 DogfightKeyCode.returnKey.rawValue:
+                readyActiveSeats()
+                return true
+            default:
+                break
+            }
+        }
         switch keyCode {
         case DogfightKeyCode.f1.rawValue:
             cycleSeatAssignment(0)
@@ -715,7 +877,7 @@ final class DogfightShellViewModel: ObservableObject {
         return true
     }
 
-    private func cycleSeatAssignment(_ playerID: Int) {
+    func cycleSeatAssignment(_ playerID: Int) {
         guard matchState.phase == .waiting,
               let index = matchState.seats.firstIndex(where: { $0.playerID == playerID }) else { return }
         let current = controlAssignments[playerID] ?? .outToLunch
@@ -763,7 +925,7 @@ final class DogfightShellViewModel: ObservableObject {
     func victoryModeLabel() -> String {
         switch selectedVictoryMode {
         case .livesElimination:
-            return selectedArenaTwist == .suddenDeath ? "1 LIFE (SUDDEN)" : "10 LIVES (PARITY)"
+            return selectedArenaTwist == .suddenDeath ? "1 LIFE (SUDDEN)" : "10 LIVES"
         case .killLimit:
             return "10 KILLS"
         case .timeLimit:
@@ -809,7 +971,7 @@ final class DogfightShellViewModel: ObservableObject {
         )
     }
 
-    private func readyActiveSeats() {
+    func readyActiveSeats() {
         guard matchState.phase == .waiting else { return }
         matchStats.removeAll()
         matchAwards.removeAll()
@@ -818,8 +980,8 @@ final class DogfightShellViewModel: ObservableObject {
         matchModel.config.killLimit = 10
         matchModel.config.timeLimit = 180
         matchModel.combatModel.config.startingLives = selectedArenaTwist == .suddenDeath ? 1 : 10
-        // -48 fixed-point units/tick ≈ -18.75 px/s leftward airborne push (clearly felt headwind/tailwind).
-        matchModel.combatModel.config.crosswindFixedPerTick = selectedArenaTwist == .crosswind ? -48 : 0
+        matchModel.combatModel.config.crosswindFixedPerTick = 0
+        matchModel.combatModel.config.isDynamicWindEnabled = selectedArenaTwist == .dynamicWind
         matchState.timeRemaining = matchModel.config.timeLimit
         for index in matchState.seats.indices {
             matchState.seats[index].isReady = matchState.seats[index].isActive
@@ -853,7 +1015,7 @@ final class DogfightShellViewModel: ObservableObject {
     }
 
     func bindingsSummary() -> String {
-        "F1-F4 assign   M mode   N twist   V sky   F5 start   P pause   Esc restart"
+        "1-4 seats   M mode   N twist   V sky   Space start   P pause   Esc menu"
     }
 
     func assignmentLabel(for playerID: Int) -> String {
@@ -929,7 +1091,7 @@ struct DogfightShellView: View {
                 Text("DOGFIGHT ARENA")
                     .font(.system(size: 72, weight: .black, design: .monospaced))
                     .foregroundStyle(Color(red: 0.24, green: 1.0, blue: 0.05))
-                Text("ORIGINAL-PARITY EDITION")
+                Text("CLASSIC BIPLANE COMBAT")
                     .font(.system(size: 34, weight: .black, design: .monospaced))
                     .foregroundStyle(Color(red: 0.24, green: 1.0, blue: 0.05))
 
@@ -947,8 +1109,8 @@ struct DogfightShellView: View {
 
                 Spacer().frame(height: 28)
 
-                Text("PRESS SPACE")
-                    .font(.system(size: 38, weight: .black, design: .monospaced))
+                Text("PRESS SPACE OR CONTROLLER A")
+                    .font(.system(size: 32, weight: .black, design: .monospaced))
                     .foregroundStyle(.yellow)
             }
             .multilineTextAlignment(.center)
@@ -997,7 +1159,14 @@ struct DogfightShellView: View {
             }
         }
 
-        return Text(viewModel.isMuted ? "\(label) [Muted]" : label)
+        let base = viewModel.isMuted ? "\(label) [Muted]" : label
+        let text: String
+        if state.phase == .running, let wind = viewModel.windReadout() {
+            text = "\(wind)   ·   \(base)"
+        } else {
+            text = base
+        }
+        return Text(text)
             .font(.system(size: 12, weight: .bold, design: .monospaced))
             .foregroundStyle(.white)
     }
@@ -1099,68 +1268,139 @@ struct DogfightShellView: View {
         .overlay(Rectangle().stroke(Color.white.opacity(0.85), lineWidth: 2))
     }
 
+    private func keycap(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 13, weight: .black, design: .monospaced))
+            .foregroundStyle(.black)
+            .frame(minWidth: 28, minHeight: 22)
+            .padding(.horizontal, 5)
+            .background(Color.yellow)
+            .cornerRadius(4)
+    }
+
     private var setupPanel: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("PILOT ASSIGNMENT")
-                .font(.system(size: 24, weight: .black, design: .monospaced))
-                .foregroundStyle(.yellow)
-            ForEach(viewModel.seatSummary(), id: \.playerID) { seat in
-                HStack(spacing: 12) {
-                    Circle()
-                        .fill(playerColor(for: seat.playerID))
-                        .frame(width: 14, height: 14)
-                    Text("F\(seat.playerID + 1)")
-                        .font(.system(size: 18, weight: .bold, design: .monospaced))
-                    Text(viewModel.assignmentLabel(for: seat.playerID))
-                        .font(.system(size: 18, weight: .semibold, design: .monospaced))
-                    if let wins = viewModel.sessionWins[seat.playerID], wins > 0 {
-                        Spacer()
-                        Text("W:\(wins)")
-                            .font(.system(size: 15, weight: .black, design: .monospaced))
-                            .foregroundStyle(.yellow)
+        let ctrlCount = viewModel.connectedControllerCount
+        let canStart = viewModel.seatSummary().filter(\.isActive).count >= 2
+        return VStack(alignment: .leading, spacing: 11) {
+            HStack {
+                Text("PILOT ASSIGNMENT")
+                    .font(.system(size: 22, weight: .black, design: .monospaced))
+                    .foregroundStyle(.yellow)
+                Spacer()
+                Text(ctrlCount > 0 ? "\(ctrlCount) GAMEPAD\(ctrlCount == 1 ? "" : "S") · PRESS A" : "3-KEY: L / R / ACTION")
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .foregroundStyle(ctrlCount > 0 ? Color(red: 0.45, green: 1.0, blue: 0.45) : .white.opacity(0.70))
+            }
+
+            VStack(alignment: .leading, spacing: 7) {
+                ForEach(viewModel.seatSummary(), id: \.playerID) { seat in
+                    Button {
+                        viewModel.cycleSeatAssignment(seat.playerID)
+                    } label: {
+                        HStack(spacing: 10) {
+                            keycap("\(seat.playerID + 1)")
+                            Circle()
+                                .fill(playerColor(for: seat.playerID))
+                                .frame(width: 13, height: 13)
+                            Text("P\(seat.playerID + 1)")
+                                .font(.system(size: 15, weight: .black, design: .monospaced))
+                                .foregroundStyle(playerColor(for: seat.playerID))
+                            Text(viewModel.assignmentLabel(for: seat.playerID))
+                                .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(seat.isActive ? .white : .white.opacity(0.45))
+                            Spacer()
+                            if let wins = viewModel.sessionWins[seat.playerID], wins > 0 {
+                                Text("W:\(wins)")
+                                    .font(.system(size: 13, weight: .black, design: .monospaced))
+                                    .foregroundStyle(.yellow)
+                            }
+                        }
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                 }
             }
-            Divider().background(Color.white.opacity(0.45))
-            HStack(spacing: 12) {
-                Text("M")
-                    .font(.system(size: 16, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.yellow)
-                Button(viewModel.victoryModeLabel()) {
+
+            Divider().background(Color.white.opacity(0.35))
+
+            VStack(alignment: .leading, spacing: 7) {
+                Button {
                     viewModel.cycleVictoryMode()
+                } label: {
+                    HStack(spacing: 10) {
+                        keycap("M")
+                        Text("MODE")
+                            .font(.system(size: 13, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.65))
+                            .frame(width: 56, alignment: .leading)
+                        Text(viewModel.victoryModeLabel())
+                            .font(.system(size: 15, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.white)
+                        Spacer()
+                    }
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 16, weight: .semibold, design: .monospaced))
-                .foregroundStyle(.white)
-            }
-            HStack(spacing: 12) {
-                Text("N")
-                    .font(.system(size: 16, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.yellow)
-                Button(viewModel.selectedArenaTwist.label) {
+
+                Button {
                     viewModel.cycleArenaTwist()
+                } label: {
+                    HStack(spacing: 10) {
+                        keycap("N")
+                        Text("RULES")
+                            .font(.system(size: 13, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.65))
+                            .frame(width: 56, alignment: .leading)
+                        Text(viewModel.selectedArenaTwist.label)
+                            .font(.system(size: 15, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.white)
+                        Spacer()
+                    }
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 16, weight: .semibold, design: .monospaced))
-                .foregroundStyle(.white)
-            }
-            HStack(spacing: 12) {
-                Text("V")
-                    .font(.system(size: 16, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.yellow)
-                Button(viewModel.selectedSkyTheme.label) {
+
+                Button {
                     viewModel.cycleSkyTheme()
+                } label: {
+                    HStack(spacing: 10) {
+                        keycap("V")
+                        Text("SKY")
+                            .font(.system(size: 13, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.65))
+                            .frame(width: 56, alignment: .leading)
+                        Text(viewModel.selectedSkyTheme.label)
+                            .font(.system(size: 15, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.white)
+                        Spacer()
+                    }
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 16, weight: .semibold, design: .monospaced))
-                .foregroundStyle(.white)
             }
-            Divider().background(Color.white.opacity(0.45))
-            Text("F5 START")
-                .font(.system(size: 22, weight: .black, design: .monospaced))
+
+            Divider().background(Color.white.opacity(0.35))
+
+            Button {
+                viewModel.readyActiveSeats()
+            } label: {
+                HStack {
+                    Spacer()
+                    Text(canStart ? "START MATCH   [SPACE]" : "ACTIVATE AT LEAST 2 PILOTS")
+                        .font(.system(size: 18, weight: .black, design: .monospaced))
+                        .foregroundStyle(canStart ? .black : .white.opacity(0.5))
+                    Spacer()
+                }
+                .padding(.vertical, 8)
+                .background(canStart ? Color(red: 0.46, green: 0.98, blue: 0.30) : Color.white.opacity(0.12))
+                .cornerRadius(4)
+            }
+            .buttonStyle(.plain)
+            .disabled(!canStart)
         }
-        .padding(18)
-        .background(Color.black.opacity(0.78))
+        .frame(width: 470)
+        .padding(20)
+        .background(Color.black.opacity(0.84))
         .foregroundStyle(.white)
         .overlay(Rectangle().stroke(Color.white.opacity(0.75), lineWidth: 2))
     }
@@ -1256,19 +1496,26 @@ struct DogfightShellView: View {
             ctx.fill(bulletPath, with: .color(Color(red: 1.0, green: 0.9, blue: 0.42)))
         }
 
-        // Subtle leftward wind streaks when Crosswind twist is active.
-        if viewModel.selectedArenaTwist == .crosswind {
-            let phase = viewModel.pulsePhase
-            for i in 0..<10 {
-                let speed = 0.28 + Double(i % 4) * 0.08
-                let rawX = (Double(i) * 0.17 - phase * speed).truncatingRemainder(dividingBy: 1.0)
-                let normX = rawX < 0 ? rawX + 1.0 : rawX
-                let y = size.height * (0.12 + Double((i * 19) % 62) / 100.0)
-                let x = size.width * normX
-                var streak = Path()
-                streak.move(to: CGPoint(x: x + 28, y: y))
-                streak.addLine(to: CGPoint(x: x, y: y))
-                ctx.stroke(streak, with: .color(Color.white.opacity(0.22)), lineWidth: 1.5)
+        // Wind streaks driven by live bidirectional Dynamic Wind strength and direction.
+        if viewModel.selectedArenaTwist == .dynamicWind {
+            let windNorm = viewModel.currentWindNormalized()
+            let absWind = abs(windNorm)
+            if absWind > 0.14 {
+                let phase = viewModel.pulsePhase
+                let streakLen = CGFloat(14.0 + absWind * 28.0)
+                let dir: CGFloat = windNorm < 0 ? -1 : 1
+                for i in 0..<12 {
+                    let speed = (0.14 + absWind * 0.42) * (0.8 + Double(i % 4) * 0.12)
+                    let signedSpeed = windNorm < 0 ? -speed : speed
+                    let rawX = (Double(i) * 0.17 + phase * signedSpeed).truncatingRemainder(dividingBy: 1.0)
+                    let normX = rawX < 0 ? rawX + 1.0 : rawX
+                    let y = size.height * (0.10 + Double((i * 19) % 66) / 100.0)
+                    let x = size.width * normX
+                    var streak = Path()
+                    streak.move(to: CGPoint(x: x - dir * streakLen, y: y))
+                    streak.addLine(to: CGPoint(x: x, y: y))
+                    ctx.stroke(streak, with: .color(Color.white.opacity(0.08 + absWind * 0.20)), lineWidth: 1.5)
+                }
             }
         }
 
@@ -1328,14 +1575,6 @@ struct DogfightShellView: View {
             } else {
                 let blade = Path(CGRect(x: propX - 1, y: -spriteSize.height * 0.16, width: 2, height: spriteSize.height * 0.32))
                 spriteContext.fill(blade, with: .color(Color.black.opacity(0.85)))
-            }
-            // Fluttering pilot scarf behind cockpit when airborne.
-            if airborne {
-                let flutter = CGFloat(sin(viewModel.pulsePhase * 18.0 + Double(playerID) * 1.3) * 3.5)
-                var scarf = Path()
-                scarf.move(to: CGPoint(x: spriteSize.width * 0.04, y: -spriteSize.height * 0.10))
-                scarf.addLine(to: CGPoint(x: spriteSize.width * 0.22, y: -spriteSize.height * 0.10 + flutter))
-                spriteContext.stroke(scarf, with: .color(.white.opacity(0.88)), lineWidth: 2)
             }
             return
         }
@@ -1473,50 +1712,125 @@ struct DogfightShellView: View {
         ]
         let theme = viewModel.selectedSkyTheme
         let height = size.height * (16.0 / 256.0)
+        let wallColor: Color = switch theme {
+        case .nightPatrol: Color(red: 0.38, green: 0.42, blue: 0.50)
+        case .sunsetAce: Color(red: 0.86, green: 0.72, blue: 0.62)
+        case .stormFront: Color(red: 0.62, green: 0.66, blue: 0.70)
+        case .classicCobalt: Color(red: 0.90, green: 0.89, blue: 0.81)
+        }
+        let sidingShade = Color.black.opacity(theme == .nightPatrol ? 0.28 : 0.14)
+        let roofColor: Color = theme == .nightPatrol
+            ? Color(red: 0.28, green: 0.14, blue: 0.08)
+            : Color(red: 0.54, green: 0.20, blue: 0.09)
+        let roofHighlight = Color.white.opacity(theme == .nightPatrol ? 0.08 : 0.20)
+        let doorColor: Color = switch theme {
+        case .nightPatrol: Color(red: 1.0, green: 0.78, blue: 0.28)
+        case .sunsetAce: Color(red: 0.92, green: 0.58, blue: 0.24)
+        default: Color(red: 0.28, green: 0.12, blue: 0.05)
+        }
+
         for (idx, spec) in hangarSpecs.enumerated() {
             let x = size.width * spec.start
             let width = size.width * (spec.end - spec.start)
-            let wall = CGRect(x: x, y: groundY - height, width: width, height: height)
-            let wallColor = theme == .nightPatrol
-                ? Color(red: 0.42, green: 0.44, blue: 0.48)
-                : Color(red: 0.88, green: 0.88, blue: 0.80)
+            let wallTop = groundY - height
+            let peakY = wallTop - height * 0.36
+
+            // Ground shadow strip.
+            context.fill(
+                Path(CGRect(x: x - 4, y: groundY - 2, width: width + 8, height: 5)),
+                with: .color(Color.black.opacity(0.28))
+            )
+
+            // Concrete foundation plinth.
+            context.fill(
+                Path(CGRect(x: x - 1, y: groundY - 4, width: width + 2, height: 4)),
+                with: .color(Color(red: 0.45, green: 0.46, blue: 0.44))
+            )
+
+            // Main wall + corrugated vertical siding.
+            let wall = CGRect(x: x, y: wallTop, width: width, height: height - 4)
             context.fill(Path(wall), with: .color(wallColor))
+            var seamX = x + 6
+            while seamX < x + width - 3 {
+                var seam = Path()
+                seam.move(to: CGPoint(x: seamX, y: wallTop + 2))
+                seam.addLine(to: CGPoint(x: seamX, y: groundY - 4))
+                context.stroke(seam, with: .color(sidingShade), lineWidth: 1)
+                seamX += 7
+            }
 
+            // Gable triangle fill below overhanging roof.
+            var gable = Path()
+            gable.move(to: CGPoint(x: x, y: wallTop + 1))
+            gable.addLine(to: CGPoint(x: x + width * 0.5, y: peakY + 2))
+            gable.addLine(to: CGPoint(x: x + width, y: wallTop + 1))
+            gable.closeSubpath()
+            context.fill(gable, with: .color(wallColor.opacity(0.92)))
+
+            // Overhanging pitched roof + trim + ridge beam.
             var roof = Path()
-            roof.move(to: CGPoint(x: x - 2, y: groundY - height))
-            roof.addLine(to: CGPoint(x: x + width * 0.5, y: groundY - height - height * 0.35))
-            roof.addLine(to: CGPoint(x: x + width + 2, y: groundY - height))
+            roof.move(to: CGPoint(x: x - 5, y: wallTop + 2))
+            roof.addLine(to: CGPoint(x: x + width * 0.5, y: peakY))
+            roof.addLine(to: CGPoint(x: x + width + 5, y: wallTop + 2))
             roof.closeSubpath()
-            context.fill(roof, with: .color(Color(red: 0.46, green: 0.20, blue: 0.08)))
+            context.fill(roof, with: .color(roofColor))
+            var rightSlope = Path()
+            rightSlope.move(to: CGPoint(x: x + width * 0.5, y: peakY))
+            rightSlope.addLine(to: CGPoint(x: x + width + 5, y: wallTop + 2))
+            context.stroke(rightSlope, with: .color(Color.black.opacity(0.32)), lineWidth: 2)
+            var leftSlope = Path()
+            leftSlope.move(to: CGPoint(x: x - 5, y: wallTop + 2))
+            leftSlope.addLine(to: CGPoint(x: x + width * 0.5, y: peakY))
+            context.stroke(leftSlope, with: .color(roofHighlight), lineWidth: 1.5)
 
-            let door = CGRect(x: x + width * 0.32, y: groundY - height * 0.62, width: width * 0.36, height: height * 0.62)
-            let doorColor = theme.litHangars
-                ? Color(red: 1.0, green: 0.78, blue: 0.28)
-                : Color(red: 0.35, green: 0.13, blue: 0.04)
-            context.fill(Path(door), with: .color(doorColor))
+            // Framed double hangar door with subtle cross-brace.
+            let doorW = width * 0.44
+            let doorH = height * 0.60
+            let doorX = x + (width - doorW) * 0.5
+            let doorY = groundY - doorH
+            let doorRect = CGRect(x: doorX, y: doorY, width: doorW, height: doorH)
+            context.fill(Path(doorRect), with: .color(doorColor))
+            context.stroke(Path(doorRect), with: .color(Color(red: 0.22, green: 0.14, blue: 0.08)), lineWidth: 1.5)
+            var centerLine = Path()
+            centerLine.move(to: CGPoint(x: doorRect.midX, y: doorY))
+            centerLine.addLine(to: CGPoint(x: doorRect.midX, y: groundY))
+            context.stroke(centerLine, with: .color(Color.black.opacity(theme.litHangars ? 0.35 : 0.45)), lineWidth: 1)
 
-            // Animated windsock mounted on the center hangar roof (flutters in drift direction = left).
+            // Small framed side windows on the wider center hangar.
             if idx == 1 {
-                let poleX = x + width * 0.5
-                let roofTopY = groundY - height - height * 0.35
-                let poleTopY = roofTopY - 22
-                var pole = Path()
-                pole.move(to: CGPoint(x: poleX, y: roofTopY))
-                pole.addLine(to: CGPoint(x: poleX, y: poleTopY))
-                context.stroke(pole, with: .color(Color.white.opacity(0.85)), lineWidth: 2)
+                let winColor = theme.litHangars
+                    ? Color(red: 1.0, green: 0.85, blue: 0.38)
+                    : Color(red: 0.36, green: 0.58, blue: 0.78).opacity(0.75)
+                for wx in [x + width * 0.10, x + width * 0.80] {
+                    let winRect = CGRect(x: wx, y: wallTop + height * 0.28, width: width * 0.10, height: height * 0.22)
+                    context.fill(Path(winRect), with: .color(winColor))
+                    context.stroke(Path(winRect), with: .color(Color.black.opacity(0.5)), lineWidth: 1)
+                }
 
-                let flutter = CGFloat(sin(viewModel.effects.windsockPhase) * 3.0)
-                let length: CGFloat = viewModel.selectedArenaTwist == .crosswind ? 26 : 16
+                // Bidirectional windsock driven by live wind direction and speed.
+                let windNorm = viewModel.currentWindNormalized()
+                let absWind = abs(windNorm)
+                let poleX = x + width * 0.5
+                let poleTopY = peakY - 24
+                var pole = Path()
+                pole.move(to: CGPoint(x: poleX, y: peakY + 1))
+                pole.addLine(to: CGPoint(x: poleX, y: poleTopY))
+                context.stroke(pole, with: .color(Color.white.opacity(0.90)), lineWidth: 2)
+
+                let dir: CGFloat = windNorm >= 0 ? 1 : -1
+                let flutter = CGFloat(sin(viewModel.effects.windsockPhase) * (1.5 + absWind * 3.5))
+                let length: CGFloat = 10 + CGFloat(absWind) * 20
+                let maxDroop: CGFloat = 13.0 * CGFloat(1.0 - min(1.0, absWind * 1.15))
                 let segCount = 4
                 for seg in 0..<segCount {
                     let t0 = CGFloat(seg) / CGFloat(segCount)
                     let t1 = CGFloat(seg + 1) / CGFloat(segCount)
-                    let x0 = poleX - length * t0
-                    let x1 = poleX - length * t1
-                    let droop0 = (viewModel.selectedArenaTwist == .crosswind ? 1.0 : 5.0) * t0 + flutter * t0
-                    let droop1 = (viewModel.selectedArenaTwist == .crosswind ? 1.0 : 5.0) * t1 + flutter * t1
-                    let h0: CGFloat = 5.5 - t0 * 2.5
-                    let h1: CGFloat = 5.5 - t1 * 2.5
+                    let x0 = poleX + dir * length * t0
+                    let x1 = poleX + dir * length * t1
+                    let droop0 = maxDroop * t0 + flutter * t0
+                    let droop1 = maxDroop * t1 + flutter * t1
+                    let h0: CGFloat = 6.0 - t0 * 2.8
+                    let h1: CGFloat = 6.0 - t1 * 2.8
                     var sock = Path()
                     sock.move(to: CGPoint(x: x0, y: poleTopY + droop0))
                     sock.addLine(to: CGPoint(x: x1, y: poleTopY + droop1))

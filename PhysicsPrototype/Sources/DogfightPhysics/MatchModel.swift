@@ -15,15 +15,15 @@ public struct MatchSeat: Equatable, Sendable {
 }
 
 public enum ArenaTwist: String, CaseIterable, Equatable, Sendable {
-    case classicParity
+    case standard
     case suddenDeath
-    case crosswind
+    case dynamicWind
 
     public var label: String {
         switch self {
-        case .classicParity: return "CLASSIC PARITY"
+        case .standard: return "STANDARD"
         case .suddenDeath: return "SUDDEN DEATH (1 LIFE)"
-        case .crosswind: return "CROSSWIND (LEFT)"
+        case .dynamicWind: return "DYNAMIC WIND"
         }
     }
 }

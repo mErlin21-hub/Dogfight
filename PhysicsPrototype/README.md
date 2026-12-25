@@ -31,7 +31,7 @@ From the repository root:
 
 ```sh
 tools/build_macos_app.sh
-open "$HOME/Applications/Dogfight Arena 0.3.1.app"
+open "$HOME/Applications/Dogfight Arena 0.4.0.app"
 ```
 
 The builder creates a release-mode, ad-hoc signed app in `~/Applications` and a portable ZIP in the repository's `dist/` directory, both named with the current repository version. It refuses to replace either artifact. Set `DOGFIGHT_APP_DIR` to choose another non-iCloud app location. The ZIP remains stable inside an iCloud-backed workspace, where Finder metadata can invalidate a bare signed app.
@@ -41,17 +41,18 @@ Successful stall recovery plays a short clean-room engine-catch cue as the plane
 
 ## Controls
 
-- Press Space or Return on the credited title screen to open pilot assignment.
-- Connect macOS-compatible game controllers before assigning seats.
-- `F1`-`F4` cycle each seat through the four keyboard layouts, connected controllers, and `OUT TO LUNCH`.
-- `F5` starts the match.
-- `P` pauses, `Esc` restarts, and `Cmd+Q` quits.
-- Keyboard 1: `A` / `D` rotate, `W` or `Space` action.
-- Keyboard 2: left / right arrows rotate, up arrow or Return action.
-- Keyboard 3: `J` / `L` rotate, `I` or `U` action.
-- Keyboard 4: `F` / `H` rotate, `T` or `Y` action.
-- Extended controller: left stick or d-pad rotates; A or B/right shoulder performs the parity action.
-- Micro controller: d-pad rotates; A or X performs the parity action.
+- Press Space or Return (or controller A) on the credited title screen to open pilot assignment.
+- Connect macOS-compatible game controllers anytime — live hot-plug is supported; press `A` on an unassigned controller to join the next open seat.
+- `1`-`4` (or click a seat row, or `F1`-`F4`) cycle each seat through the four 3-key keyboard layouts, connected controllers, and `OUT TO LUNCH`.
+- `M` cycles Mode (`10 LIVES`, `10 KILLS`, `3 MIN TIME`), `N` cycles Rules (`STANDARD`, `SUDDEN DEATH`, `DYNAMIC WIND`), `V` cycles Sky Theme.
+- `Space`/`Return` (or click `START MATCH`, or `F5`) starts the match.
+- `P` pauses, `Esc` returns to setup/restarts, and `Cmd+Q` quits.
+- Keyboard 1: `A` / `D` rotate, `W` launch/fire.
+- Keyboard 2: `←` / `→` rotate, `↑` launch/fire.
+- Keyboard 3: `J` / `L` rotate, `I` launch/fire.
+- Keyboard 4: `F` / `H` rotate, `T` launch/fire.
+- Extended controller: left stick or d-pad rotates; `A`, `B`, `X`, `R1`, or `R2` launches/fires; `Menu` starts/pauses.
+- Micro controller: d-pad rotates; `A` or `X` launches/fires; `Menu` starts/pauses.
 
 The parity flight model uses the original one-button behavior: action starts runway acceleration and fires once airborne.
 Original-flight shots follow the recovered non-wrapping `336 × 256` Bitplane-5 bounds (`0xA780 × 0x6F80`) with unshifted `0x00C0` nose clearance; legacy bullets wrap horizontally with a finite travel range. The three Bitplane-5 hangars are solid obstacles, while hills, stars, and leftward mid-sky clouds do not collide. Entering or leaving fullscreen clears held input and simulation backlog. Turning off the runway normalizes departure speed to prevent delayed launch from creating a persistent speed advantage.

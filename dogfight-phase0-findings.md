@@ -102,3 +102,15 @@
 5. Confirm stall recovery: nose straight down regains speed and restarts engine.
 6. Confirm round rule: each player starts at 10 lives, last surviving player wins.
 7. Confirm utility keys: `P` pause and `Q` quit work during gameplay.
+
+## Sprint 3 Physical 4-Player Playtest Sign-Off (2026-12-25)
+
+- **4-player stability:** Passed on `Dogfight Arena 0.3.1.app`, though 4 players sharing one keyboard is cramped.
+- **Fixes applied from playtest feedback:**
+  - Added live `GCController` connect/disconnect detection, press-`A`-to-join lobby flow, `Menu`/Start handling, and `GCSupportedGameControllers` bundle metadata.
+  - Simplified each keyboard seat from 4 keys to **3 keys (`LEFT · RIGHT · LAUNCH/FIRE`)**: `A/D/W`, `←/→/↑`, `J/L/I`, `F/H/T`.
+  - Replaced Mac-unfriendly `F1`–`F5` lobby-only controls with **`1`–`4`** (plus clickable seat rows) and **`Space`/`Return`** (plus clickable `START MATCH`), keeping `F1`–`F5` as aliases.
+  - Removed all user-facing `"PARITY"` wording (`CLASSIC BIPLANE COMBAT`, `10 LIVES`, `STANDARD`).
+  - Kept takeoff/stall/recovery physics authentic while making **hangar hitboxes forgiving** (4 px horizontal / 5 px roof-peak inset + 6 px plane half-extent) and upgrading hangar visuals.
+  - Removed the waving white pilot scarf on top of the plane sprite.
+  - Replaced static leftward wind with bidirectional **Dynamic Wind** (`-110…+110` fixed-point units/tick), bullet deflection, live header wind readout, bidirectional windsock, and wind-synced clouds/streaks.

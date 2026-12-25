@@ -153,8 +153,9 @@ final class ArenaEffectsEngine {
         }
     }
 
-    func step(dt: Double, theme: SkyTheme, crosswindActive: Bool) {
-        let windSpeed = crosswindActive ? 8.5 : (theme == .stormFront ? 5.8 : 3.2)
+    func step(dt: Double, theme: SkyTheme, windStrength: Double) {
+        let absWind = abs(windStrength)
+        let windSpeed = 1.6 + absWind * 9.0 + (theme == .stormFront ? 2.5 : 0.0)
         windsockPhase += dt * windSpeed
 
         if shakeIntensity > 0.1 {

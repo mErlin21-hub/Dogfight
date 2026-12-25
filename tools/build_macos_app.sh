@@ -47,6 +47,8 @@ plutil -insert CFBundleVersion -string "$VERSION" "$INFO_PLIST"
 plutil -insert LSApplicationCategoryType -string public.app-category.action-games "$INFO_PLIST"
 plutil -insert LSMinimumSystemVersion -string 15.0 "$INFO_PLIST"
 plutil -insert NSHighResolutionCapable -bool true "$INFO_PLIST"
+plutil -insert GCSupportsControllerUserInteraction -bool true "$INFO_PLIST"
+plutil -insert GCSupportedGameControllers -xml '<array><dict><key>ProfileName</key><string>ExtendedGamepad</string></dict><dict><key>ProfileName</key><string>MicroGamepad</string></dict></array>' "$INFO_PLIST"
 
 xattr -cr "$STAGED_APP"
 codesign --force --sign - "$STAGED_APP"

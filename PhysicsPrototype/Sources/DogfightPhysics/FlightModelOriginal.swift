@@ -130,13 +130,15 @@ public struct FlightModelOriginal: Sendable {
     public static let arenaYMax = 990.0
     public static let projectileHorizontalLimit = 0xA780
     public static let projectileVerticalLimit = 0x6F80
-    public static let planeSpriteHalfExtentFixed = 8 << 7
+    /// Tighter fuselage half-extent (6 px vs 8 px sprite) so grazing roof eaves feels fair.
+    public static let planeSpriteHalfExtentFixed = 6 << 7
 
-    /// Three solid Bitplane-5 hangars drawn at 0x00c4ec3c..0x00c4ec9e (y = 222..237).
+    /// Three solid Bitplane-5 hangars drawn at 0x00c4ec3c..0x00c4ec9e (y = 222..237),
+    /// inset by 4 px on open horizontal eaves and 5 px from the pitched roof peak.
     public static let hangarBounds: [FlightOriginalRect] = [
-        FlightOriginalRect(minX: 0, maxX: 16 << 7, minY: 222 << 7, maxY: 238 << 7),
-        FlightOriginalRect(minX: 152 << 7, maxX: 184 << 7, minY: 222 << 7, maxY: 238 << 7),
-        FlightOriginalRect(minX: 320 << 7, maxX: 336 << 7, minY: 222 << 7, maxY: 238 << 7)
+        FlightOriginalRect(minX: 0, maxX: 12 << 7, minY: 227 << 7, maxY: 238 << 7),
+        FlightOriginalRect(minX: 156 << 7, maxX: 180 << 7, minY: 227 << 7, maxY: 238 << 7),
+        FlightOriginalRect(minX: 324 << 7, maxX: 336 << 7, minY: 227 << 7, maxY: 238 << 7)
     ]
 
     /// Per-plane +0x18 collision masks from 0x00c4f34e..0x00c4f3a8.
@@ -218,8 +220,8 @@ public struct FlightModelOriginal: Sendable {
     }
 
     /// Advances an original projectile per 0x00c4f710; returns nil on edge cleanup (no wrap).
-    public func stepProjectile(_ projectile: FlightOriginalProjectile) -> FlightOriginalProjectile? {
-        let nextX = projectile.x + projectile.vx
+    public func stepProjectile(_ projectile: FlightOriginalProjectile, windFixedX: Int = 0) -> FlightOriginalProjectile? {
+        let nextX = projectile.x + projectile.vx + windFixedX
         let nextY = projectile.y + projectile.vy
         guard nextX > 0,
               nextX < Self.projectileHorizontalLimit,
