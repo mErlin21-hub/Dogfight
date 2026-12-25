@@ -74,6 +74,8 @@ public struct MatchConfig: Sendable {
     public var timeLimit: Double = 180
     public var minPlayersToStart: Int = 2
     public var teamPlay: Bool = false
+    public var arenaMap: ArenaMap = .airfield
+    public var balloonsEnabled: Bool = false
 
     public init() {}
 }
@@ -116,6 +118,31 @@ public struct MatchStepResult: Equatable, Sendable {
     public var bulletsFired: Int
     public var started: Bool
     public var finished: Bool
+    public var balloonPops: [CombatBalloonPop]
+    public var balloonArmorHits: [Vector2]
+    public var extraLivesAwarded: [Int]
+
+    public init(
+        state: MatchState,
+        hits: [CombatHit],
+        respawns: [CombatRespawn],
+        bulletsFired: Int,
+        started: Bool,
+        finished: Bool,
+        balloonPops: [CombatBalloonPop] = [],
+        balloonArmorHits: [Vector2] = [],
+        extraLivesAwarded: [Int] = []
+    ) {
+        self.state = state
+        self.hits = hits
+        self.respawns = respawns
+        self.bulletsFired = bulletsFired
+        self.started = started
+        self.finished = finished
+        self.balloonPops = balloonPops
+        self.balloonArmorHits = balloonArmorHits
+        self.extraLivesAwarded = extraLivesAwarded
+    }
 }
 
 public struct MatchModel: Sendable {
@@ -161,6 +188,8 @@ public struct MatchModel: Sendable {
 
         next.timeRemaining = max(0, next.timeRemaining - dt)
         combatModel.config.teamPlay = config.teamPlay
+        combatModel.config.arenaMap = config.arenaMap
+        combatModel.config.balloonsEnabled = config.balloonsEnabled
         let result = combatModel.step(state: next.combat, inputs: inputs, deltaTime: dt)
         next.combat = result.state
 
@@ -244,7 +273,10 @@ public struct MatchModel: Sendable {
             respawns: result.respawns,
             bulletsFired: result.bulletsFired,
             started: started,
-            finished: finished
+            finished: finished,
+            balloonPops: result.balloonPops,
+            balloonArmorHits: result.balloonArmorHits,
+            extraLivesAwarded: result.extraLivesAwarded
         )
     }
 
@@ -262,6 +294,7 @@ public struct MatchModel: Sendable {
                     prepared.planes[index].phase = .runway
                 }
                 prepared.planes[index].livesRemaining = combatModel.config.startingLives
+                prepared.planes[index].balloonPoints = 0
                 prepared.planes[index].respawnTimer = 0
                 prepared.planes[index].fireCooldown = 0
                 if prepared.planes[index].phase == .runway {

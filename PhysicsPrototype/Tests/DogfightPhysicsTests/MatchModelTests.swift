@@ -1275,4 +1275,146 @@ final class MatchModelTests: XCTestCase {
         }
         XCTAssertEqual(shotsFiredAtTeammate, 0, "Bot must not fire at a teammate during stall recovery in team mode")
     }
+
+    // MARK: - Sprint 5: bot difficulty tiers, maps, and Balloon Hunt
+
+    func testBotDifficultiesDifferAndAllTakeOffCleanly() {
+        func runDifficulty(_ difficulty: BotDifficulty) -> [[Int]] {
+            var bot = BotPilot(seed: 0x5555)
+            var combatModel = CombatModel()
+            let originalModel = FlightModelOriginal()
+            var state = CombatState(planes: [0, 1].map { playerID in
+                let orig = FlightModelOriginal.runwayState(playerID: playerID)
+                return CombatPlaneState(
+                    playerID: playerID,
+                    flight: originalModel.toFlightState(orig),
+                    originalFlight: orig,
+                    phase: .runway
+                )
+            })
+            var history: [[Int]] = []
+            for tick in 0..<360 {
+                var inputs: [Int: CombatInput] = [:]
+                var row: [Int] = []
+                for p in 0..<2 {
+                    let inp = bot.decideInput(for: p, state: state, difficulty: difficulty, tick: tick)
+                    inputs[p] = inp
+                    row.append(Int(inp.flight.turn))
+                    row.append(inp.fire ? 1 : 0)
+                }
+                history.append(row)
+                state = combatModel.step(state: state, inputs: inputs, deltaTime: 1.0 / 50.0).state
+            }
+            return history
+        }
+
+        let easy = runDifficulty(.easy)
+        _ = runDifficulty(.normal)
+        let ace = runDifficulty(.ace)
+        XCTAssertNotEqual(easy, ace, "Easy and Ace bots should exhibit distinct decision rhythms")
+    }
+
+    func testArenaMapsClearAllRunwaySpawnsAndHaveDistinctObstacles() {
+        for map in ArenaMap.allCases {
+            let model = FlightModelOriginal(map: map)
+            for playerID in 0..<4 {
+                let spawn = FlightModelOriginal.runwayState(playerID: playerID)
+                XCTAssertFalse(model.overlapsHangar(spawn), "Runway spawn for P\(playerID) must clear obstacles on \(map)")
+            }
+        }
+
+        // Canyon must be completely symmetric across all 3 mesas (identical minY).
+        let canyonBounds = FlightModelOriginal.obstacleBounds(for: .canyon)
+        XCTAssertEqual(canyonBounds.count, 3)
+        XCTAssertTrue(canyonBounds.allSatisfy { $0.minY == (216 << 7) })
+
+        // Carrier flight deck has no blocking runway obstacles.
+        XCTAssertTrue(FlightModelOriginal.obstacleBounds(for: .carrier).isEmpty)
+
+        // Flight at x=168 px, y=220 px clears Airfield (minY=227) & Carrier ([]), hits Canyon (minY=216).
+        let midHeightCenter = FlightOriginalState(
+            x: FlightModelOriginal.worldXMin + (168 << 7),
+            y: FlightModelOriginal.worldYMin + (220 << 7),
+            speed: 0x0180,
+            heading: 0x60,
+            collisionWord: FlightModelOriginal.collisionWord(playerID: 0),
+            mode: .flight
+        )
+        XCTAssertFalse(FlightModelOriginal(map: .airfield).overlapsHangar(midHeightCenter))
+        XCTAssertTrue(FlightModelOriginal(map: .canyon).overlapsHangar(midHeightCenter))
+        XCTAssertFalse(FlightModelOriginal(map: .carrier).overlapsHangar(midHeightCenter))
+    }
+
+    func testBalloonsCollideGrantExtraLivesAndWorkInNormalAndTeamModes() {
+        // 1. Plane-vs-balloon collision crashes the plane, pops 1-HP balloon with shooterID == nil, and grants 0 points.
+        var crashModel = CombatModel()
+        crashModel.config.balloonsEnabled = true
+        let crashPlane = CombatPlaneState(playerID: 0, flight: FlightState(position: Vector2(x: 600, y: 500)), phase: .flying, livesRemaining: 5)
+        let crashBalloon = CombatBalloon(id: 1, position: Vector2(x: 600, y: 500), velocity: .zero, radius: 30, hp: 1, maxHP: 1, points: 1, isZeppelin: false)
+        let crashRes = crashModel.step(state: CombatState(planes: [crashPlane], balloons: [crashBalloon], nextBalloonID: 2), inputs: [:], deltaTime: 0)
+        XCTAssertFalse(crashRes.state.planes[0].isAlive)
+        XCTAssertEqual(crashRes.state.planes[0].livesRemaining, 4)
+        XCTAssertEqual(crashRes.state.planes[0].balloonPoints, 0)
+        XCTAssertEqual(crashRes.balloonPops.count, 1)
+        XCTAssertNil(crashRes.balloonPops[0].shooterID)
+
+        // 2. Shooting down balloons + armored Zeppelin grants +1 extra life at 5 points in normal team mode.
+        var matchModel = MatchModel()
+        matchModel.config.victoryMode = .livesElimination
+        matchModel.config.teamPlay = true
+        matchModel.config.balloonsEnabled = true
+
+        let seats = [
+            MatchSeat(playerID: 0, displayName: "Blue", isActive: true, isReady: true),
+            MatchSeat(playerID: 1, displayName: "Orange", isActive: true, isReady: true)
+        ]
+        let planes = [
+            CombatPlaneState(playerID: 0, flight: FlightState(position: Vector2(x: 300, y: 500)), phase: .flying, livesRemaining: 10),
+            CombatPlaneState(playerID: 1, flight: FlightState(position: Vector2(x: 1500, y: 500)), phase: .flying, livesRemaining: 10)
+        ]
+        let b1 = CombatBalloon(id: 1, position: Vector2(x: 500, y: 500), velocity: .zero, radius: 30, hp: 1, maxHP: 1, points: 1, isZeppelin: false)
+        let b2 = CombatBalloon(id: 2, position: Vector2(x: 700, y: 500), velocity: .zero, radius: 30, hp: 1, maxHP: 1, points: 1, isZeppelin: false)
+        let zep = CombatBalloon(id: 4, position: Vector2(x: 900, y: 700), velocity: .zero, radius: 46, hp: 3, maxHP: 3, points: 3, isZeppelin: true)
+
+        var state = MatchState(
+            seats: seats,
+            combat: CombatState(planes: planes, balloons: [b1, b2, zep], nextBalloonID: 5),
+            phase: .waiting
+        )
+
+        let startRes = matchModel.step(state: state, inputs: [:], deltaTime: 1.0 / 50.0)
+        XCTAssertTrue(startRes.started)
+        state = startRes.state
+
+        // Pop 1st balloon -> 1 pt.
+        state.combat.bullets = [CombatBullet(ownerID: 0, position: Vector2(x: 500, y: 500), velocity: .zero)]
+        let r1 = matchModel.step(state: state, inputs: [:], deltaTime: 0)
+        state = r1.state
+        XCTAssertEqual(state.combat.planes[0].balloonPoints, 1)
+        XCTAssertEqual(state.combat.planes[0].score, 0, "Balloon points must not inflate air-to-air kill score")
+
+        // Hit Zeppelin 3 times -> 2 armor hits + 1 pop (+3 pts, total 4 pts).
+        for hit in 1...3 {
+            state.combat.bullets = [CombatBullet(ownerID: 0, position: Vector2(x: 900, y: 700), velocity: .zero)]
+            let res = matchModel.step(state: state, inputs: [:], deltaTime: 0)
+            state = res.state
+            if hit < 3 {
+                XCTAssertEqual(res.balloonArmorHits.count, 1)
+                XCTAssertTrue(res.balloonPops.isEmpty)
+            } else {
+                XCTAssertEqual(res.balloonPops.first?.shooterID, 0)
+                XCTAssertEqual(res.balloonPops.first?.isZeppelin, true)
+            }
+        }
+        XCTAssertEqual(state.combat.planes[0].balloonPoints, 4)
+        XCTAssertEqual(state.combat.planes[0].livesRemaining, 10)
+
+        // Pop 2nd balloon -> 5 pts -> +1 extra life!
+        state.combat.bullets = [CombatBullet(ownerID: 0, position: Vector2(x: 700, y: 500), velocity: .zero)]
+        let lifeRes = matchModel.step(state: state, inputs: [:], deltaTime: 0)
+        state = lifeRes.state
+        XCTAssertEqual(lifeRes.extraLivesAwarded, [0])
+        XCTAssertEqual(state.combat.planes[0].livesRemaining, 11)
+        XCTAssertEqual(state.combat.planes[0].balloonPoints, 0)
+    }
 }

@@ -43,9 +43,9 @@ Successful stall recovery plays a short clean-room engine-catch cue as the plane
 
 - Press Space or Return (or controller A) on the credited title screen to open pilot assignment.
 - Connect macOS-compatible game controllers anytime — live hot-plug is supported; press `A` on an unassigned controller to join the next open seat.
-- `1`-`4` (or click a seat row, or `F1`-`F4`) cycle each seat through the four 3-key keyboard layouts, connected controllers, `AI BOT`, and `OUT TO LUNCH`.
-- `M` cycles Mode (`10 LIVES`, `10 KILLS`, `3 MIN TIME`), `N` cycles Rules (`STANDARD`, `SUDDEN DEATH`, `DYNAMIC WIND`), `T` toggles Teams (`FREE FOR ALL` / `2V2`), `V` cycles Sky Theme.
-- Settings (mode, rules, teams, sky theme, mute, and keyboard/bot seat layout) persist automatically between launches.
+- `1`-`4` (or click a seat row, or `F1`-`F4`) cycle each seat through the four 3-key keyboard layouts, connected controllers, `AI BOT · EASY`, `AI BOT · NORMAL`, `AI BOT · ACE`, and `OUT TO LUNCH`.
+- `M` cycles Mode (`10 LIVES`, `10 KILLS`, `3 MIN TIME`), `B` cycles Map (`CLASSIC AIRFIELD`, `TWIN PEAKS CANYON`, `OPEN SEA CARRIER`), `G` toggles Balloons & Zeppelins (`+1 LIFE / 5 PTS`, collidable, works in FFA & 2v2 Teams), `N` cycles Rules (`STANDARD`, `SUDDEN DEATH`, `DYNAMIC WIND`), `T` toggles Teams (`FREE FOR ALL` / `2V2`), `V` cycles Sky Theme.
+- Settings (mode, map, rules, teams, sky theme, mute, and keyboard/bot seat layout) persist automatically between launches.
 - `Space`/`Return` (or click `START MATCH`, or `F5`) starts the match.
 - `P` pauses, `Esc` returns to setup/restarts, and `Cmd+Q` quits.
 - Keyboard 1: `A` / `D` rotate, `W` launch/fire.

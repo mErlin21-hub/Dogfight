@@ -22,9 +22,19 @@ struct ArenaParticle {
     var kind: ArenaParticleKind
 }
 
+struct ArenaCallout {
+    var x: Double
+    var y: Double
+    var text: String
+    var color: Color
+    var age: Double = 0
+    var lifetime: Double = 1.15
+}
+
 @MainActor
 final class ArenaEffectsEngine {
     private(set) var particles: [ArenaParticle] = []
+    private(set) var callouts: [ArenaCallout] = []
     private(set) var shakeOffset: CGSize = .zero
     private(set) var lightningAlpha: Double = 0
     private(set) var windsockPhase: Double = 0
@@ -39,6 +49,7 @@ final class ArenaEffectsEngine {
 
     func reset() {
         particles.removeAll(keepingCapacity: true)
+        callouts.removeAll(keepingCapacity: true)
         cloudOccupancy.removeAll()
         shakeIntensity = 0
         shakeOffset = .zero
@@ -46,6 +57,10 @@ final class ArenaEffectsEngine {
         lightningTimer = 0
         lightningCooldown = 5.5
         trailTick = 0
+    }
+
+    func emitCallout(at position: Vector2, text: String, color: Color) {
+        callouts.append(ArenaCallout(x: position.x, y: position.y + 18, text: text, color: color))
     }
 
     func emitMuzzleFlash(at position: Vector2, velocity: Vector2) {
@@ -210,6 +225,15 @@ final class ArenaEffectsEngine {
                 break
             }
         }
+
+        for index in callouts.indices.reversed() {
+            callouts[index].age += dt
+            if callouts[index].age >= callouts[index].lifetime {
+                callouts.remove(at: index)
+                continue
+            }
+            callouts[index].y += 42 * dt
+        }
     }
 
     func draw(
@@ -235,6 +259,19 @@ final class ArenaEffectsEngine {
             default:
                 context.fill(Path(ellipseIn: rect), with: .color(particle.color.opacity(alpha * (particle.kind == .smoke ? 0.52 : 0.85))))
             }
+        }
+
+        for callout in callouts {
+            let progress = callout.age / max(0.001, callout.lifetime)
+            let alpha = max(0, 1.0 - progress * progress)
+            let point = CGPoint(
+                x: callout.x * xScale,
+                y: runwayCenterY - ((callout.y - groundAltitude) * altitudeScale)
+            )
+            let label = Text(callout.text)
+                .font(.system(size: callout.text.contains("LIFE") ? 18 : 14, weight: .black, design: .monospaced))
+                .foregroundStyle(callout.color.opacity(alpha))
+            context.draw(label, at: point)
         }
     }
 

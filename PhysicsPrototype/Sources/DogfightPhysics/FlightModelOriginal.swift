@@ -117,6 +117,20 @@ public struct FlightOriginalRect: Equatable, Sendable {
     }
 }
 
+public enum ArenaMap: String, CaseIterable, Equatable, Sendable {
+    case airfield
+    case canyon
+    case carrier
+
+    public var label: String {
+        switch self {
+        case .airfield: return "CLASSIC AIRFIELD"
+        case .canyon: return "TWIN PEAKS CANYON"
+        case .carrier: return "OPEN SEA CARRIER"
+        }
+    }
+}
+
 public struct FlightModelOriginal: Sendable {
     public static let worldXMin = 0x3700
     public static let worldXMax = 0xDF00
@@ -141,6 +155,24 @@ public struct FlightModelOriginal: Sendable {
         FlightOriginalRect(minX: 324 << 7, maxX: 336 << 7, minY: 227 << 7, maxY: 238 << 7)
     ]
 
+    public static let canyonObstacleBounds: [FlightOriginalRect] = [
+        FlightOriginalRect(minX: 0, maxX: 12 << 7, minY: 216 << 7, maxY: 238 << 7),
+        FlightOriginalRect(minX: 156 << 7, maxX: 180 << 7, minY: 216 << 7, maxY: 238 << 7),
+        FlightOriginalRect(minX: 324 << 7, maxX: 336 << 7, minY: 216 << 7, maxY: 238 << 7)
+    ]
+
+    public static let carrierObstacleBounds: [FlightOriginalRect] = []
+
+    public static func obstacleBounds(for map: ArenaMap) -> [FlightOriginalRect] {
+        switch map {
+        case .airfield: return hangarBounds
+        case .canyon: return canyonObstacleBounds
+        case .carrier: return carrierObstacleBounds
+        }
+    }
+
+    public var map: ArenaMap
+
     /// Per-plane +0x18 collision masks from 0x00c4f34e..0x00c4f3a8.
     private static let collisionWords: [Int] = [0x0E22, 0x3244, 0x5488, 0x6910]
     /// Per-plane Playfield 1 (Bitplane 5) vs sprite collision bits in CLXDAT.
@@ -157,7 +189,9 @@ public struct FlightModelOriginal: Sendable {
     private static let turnDeltaTable: [Int] = [0, 0, -1, -3, -1, 0, 0, 0, 1, 3, 1, 0]
     private static let headingCycle = Double(headingTable.count * 16)
 
-    public init() {}
+    public init(map: ArenaMap = .airfield) {
+        self.map = map
+    }
 
     public static func collisionWord(playerID: Int) -> Int {
         collisionWords[playerID % collisionWords.count]
@@ -213,7 +247,7 @@ public struct FlightModelOriginal: Sendable {
         let planeMinY = centerY - half
         let planeMaxY = centerY + half
 
-        return Self.hangarBounds.contains { rect in
+        return Self.obstacleBounds(for: map).contains { rect in
             planeMinX < rect.maxX && planeMaxX > rect.minX
                 && planeMinY < rect.maxY && planeMaxY > rect.minY
         }

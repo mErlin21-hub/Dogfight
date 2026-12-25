@@ -31,6 +31,12 @@ public struct CombatConfig: Sendable {
     public var isDynamicWindEnabled: Bool = false
     /// When enabled, players on the same team (playerID % 2) cannot shoot or collide with each other.
     public var teamPlay: Bool = false
+    /// Active terrain/obstacle layout map.
+    public var arenaMap: ArenaMap = .airfield
+    /// Spawns collidable barrage balloons and armored Zeppelins during normal play.
+    public var balloonsEnabled: Bool = false
+    /// Balloon/Zeppelin points required to grant +1 extra life.
+    public var balloonPointsForExtraLife: Int = 5
 
     public init() {}
 }
@@ -52,6 +58,7 @@ public struct CombatPlaneState: Equatable, Sendable {
     public var respawnTimer: Double
     public var fireCooldown: Double
     public var score: Int
+    public var balloonPoints: Int
     public var livesRemaining: Int
 
     public init(
@@ -63,6 +70,7 @@ public struct CombatPlaneState: Equatable, Sendable {
         respawnTimer: Double = 0,
         fireCooldown: Double = 0,
         score: Int = 0,
+        balloonPoints: Int = 0,
         livesRemaining: Int = 10
     ) {
         self.playerID = playerID
@@ -73,6 +81,7 @@ public struct CombatPlaneState: Equatable, Sendable {
         self.respawnTimer = respawnTimer
         self.fireCooldown = fireCooldown
         self.score = score
+        self.balloonPoints = balloonPoints
         self.livesRemaining = max(0, livesRemaining)
     }
 
@@ -113,22 +122,82 @@ public struct CombatBullet: Equatable, Sendable {
     }
 }
 
+public struct CombatBalloon: Equatable, Sendable {
+    public var id: Int
+    public var position: Vector2
+    public var velocity: Vector2
+    public var radius: Double
+    public var hp: Int
+    public var maxHP: Int
+    public var points: Int
+    public var isZeppelin: Bool
+    public var isAlive: Bool
+
+    public init(
+        id: Int,
+        position: Vector2,
+        velocity: Vector2,
+        radius: Double = 30,
+        hp: Int = 1,
+        maxHP: Int = 1,
+        points: Int = 1,
+        isZeppelin: Bool = false,
+        isAlive: Bool = true
+    ) {
+        self.id = id
+        self.position = position
+        self.velocity = velocity
+        self.radius = radius
+        self.hp = hp
+        self.maxHP = maxHP
+        self.points = points
+        self.isZeppelin = isZeppelin
+        self.isAlive = isAlive
+    }
+}
+
+public struct CombatBalloonPop: Equatable, Sendable {
+    /// Player who shot the balloon down, or `nil` when destroyed by a plane collision.
+    public var shooterID: Int?
+    public var balloonID: Int
+    public var points: Int
+    public var position: Vector2
+    public var isZeppelin: Bool
+
+    public init(shooterID: Int?, balloonID: Int, points: Int, position: Vector2, isZeppelin: Bool) {
+        self.shooterID = shooterID
+        self.balloonID = balloonID
+        self.points = points
+        self.position = position
+        self.isZeppelin = isZeppelin
+    }
+}
+
 public struct CombatState: Equatable, Sendable {
     public var planes: [CombatPlaneState]
     public var bullets: [CombatBullet]
     public var windElapsed: Double
     public var currentWindFixedPerTick: Int
+    public var balloons: [CombatBalloon]
+    public var nextBalloonID: Int
+    public var balloonSpawnCooldown: Double
 
     public init(
         planes: [CombatPlaneState],
         bullets: [CombatBullet] = [],
         windElapsed: Double = 0,
-        currentWindFixedPerTick: Int = 0
+        currentWindFixedPerTick: Int = 0,
+        balloons: [CombatBalloon] = [],
+        nextBalloonID: Int = 1,
+        balloonSpawnCooldown: Double = 0
     ) {
         self.planes = planes
         self.bullets = bullets
         self.windElapsed = windElapsed
         self.currentWindFixedPerTick = currentWindFixedPerTick
+        self.balloons = balloons
+        self.nextBalloonID = nextBalloonID
+        self.balloonSpawnCooldown = balloonSpawnCooldown
     }
 }
 
@@ -147,6 +216,27 @@ public struct CombatStepResult: Equatable, Sendable {
     public var hits: [CombatHit]
     public var respawns: [CombatRespawn]
     public var bulletsFired: Int
+    public var balloonPops: [CombatBalloonPop]
+    public var balloonArmorHits: [Vector2]
+    public var extraLivesAwarded: [Int]
+
+    public init(
+        state: CombatState,
+        hits: [CombatHit],
+        respawns: [CombatRespawn],
+        bulletsFired: Int,
+        balloonPops: [CombatBalloonPop] = [],
+        balloonArmorHits: [Vector2] = [],
+        extraLivesAwarded: [Int] = []
+    ) {
+        self.state = state
+        self.hits = hits
+        self.respawns = respawns
+        self.bulletsFired = bulletsFired
+        self.balloonPops = balloonPops
+        self.balloonArmorHits = balloonArmorHits
+        self.extraLivesAwarded = extraLivesAwarded
+    }
 }
 
 public struct CombatModel: Sendable {
@@ -171,7 +261,12 @@ public struct CombatModel: Sendable {
         let dt = max(0, deltaTime)
         var hits: [CombatHit] = []
         var respawns: [CombatRespawn] = []
+        var balloonPops: [CombatBalloonPop] = []
+        var balloonArmorHits: [Vector2] = []
+        var extraLivesAwarded: [Int] = []
         var bulletsFired = 0
+
+        originalFlightModel.map = config.arenaMap
 
         if config.isDynamicWindEnabled {
             next.windElapsed += dt
@@ -338,7 +433,143 @@ public struct CombatModel: Sendable {
 
         next.bullets = next.bullets.filter { $0.isAlive }
 
-        return CombatStepResult(state: next, hits: hits, respawns: respawns, bulletsFired: bulletsFired)
+        if config.balloonsEnabled {
+            stepBalloons(
+                &next,
+                activeWind: activeWind,
+                dt: dt,
+                pops: &balloonPops,
+                armorHits: &balloonArmorHits,
+                extraLivesAwarded: &extraLivesAwarded
+            )
+            next.bullets = next.bullets.filter { $0.isAlive }
+            next.balloons = next.balloons.filter { $0.isAlive }
+        }
+
+        return CombatStepResult(
+            state: next,
+            hits: hits,
+            respawns: respawns,
+            bulletsFired: bulletsFired,
+            balloonPops: balloonPops,
+            balloonArmorHits: balloonArmorHits,
+            extraLivesAwarded: extraLivesAwarded
+        )
+    }
+
+    private mutating func stepBalloons(
+        _ next: inout CombatState,
+        activeWind: Int,
+        dt: Double,
+        pops: inout [CombatBalloonPop],
+        armorHits: inout [Vector2],
+        extraLivesAwarded: inout [Int]
+    ) {
+        let aliveCount = next.balloons.lazy.filter(\.isAlive).count
+        next.balloonSpawnCooldown = max(0, next.balloonSpawnCooldown - dt)
+        if aliveCount < 3 || (aliveCount < 4 && next.balloonSpawnCooldown <= 0) {
+            let newID = next.nextBalloonID
+            next.nextBalloonID += 1
+            let isZeppelin = (newID % 4 == 0)
+            let fromLeft = randomDouble(0, 1) < 0.5
+            let startX = fromLeft ? 40.0 : config.arenaBounds.x - 40.0
+            let speed = isZeppelin ? randomDouble(26, 42) : randomDouble(38, 68)
+            let startY = isZeppelin ? randomDouble(660, 830) : randomDouble(340, 780)
+            next.balloons.append(
+                CombatBalloon(
+                    id: newID,
+                    position: Vector2(x: startX, y: startY),
+                    velocity: Vector2(x: fromLeft ? speed : -speed, y: 0),
+                    radius: isZeppelin ? 46 : 30,
+                    hp: isZeppelin ? 3 : 1,
+                    maxHP: isZeppelin ? 3 : 1,
+                    points: isZeppelin ? 3 : 1,
+                    isZeppelin: isZeppelin,
+                    isAlive: true
+                )
+            )
+            next.balloonSpawnCooldown = 1.8
+        }
+
+        let windDriftX = Double(activeWind) * 0.45 * dt
+        for index in next.balloons.indices where next.balloons[index].isAlive {
+            var b = next.balloons[index]
+            b.position.x += b.velocity.x * dt + windDriftX
+            let bob = sin(next.windElapsed * 1.4 + Double(b.id) * 1.7) * (b.isZeppelin ? 5.0 : 12.0)
+            b.position.y = min(860, max(310, b.position.y + bob * dt))
+            b.position = wrapHorizontally(position: b.position)
+            next.balloons[index] = b
+        }
+
+        // Plane-vs-balloon collisions: plane crashes, balloon takes 2 damage.
+        for planeIndex in next.planes.indices {
+            guard next.planes[planeIndex].isAlive, isAirborne(next.planes[planeIndex].phase) else { continue }
+            for balloonIndex in next.balloons.indices where next.balloons[balloonIndex].isAlive {
+                var balloon = next.balloons[balloonIndex]
+                let hitDist = config.planeRadius + balloon.radius * 0.85
+                if wrappedDistance(next.planes[planeIndex].flight.position, balloon.position) <= hitDist {
+                    registerHit(on: &next.planes[planeIndex])
+                    balloon.hp -= 2
+                    if balloon.hp <= 0 {
+                        balloon.isAlive = false
+                        pops.append(
+                            CombatBalloonPop(
+                                shooterID: nil,
+                                balloonID: balloon.id,
+                                points: 0,
+                                position: balloon.position,
+                                isZeppelin: balloon.isZeppelin
+                            )
+                        )
+                    } else {
+                        armorHits.append(balloon.position)
+                    }
+                    next.balloons[balloonIndex] = balloon
+                    break
+                }
+            }
+        }
+
+        // Bullet-vs-balloon hits: award balloonPoints and grant +1 extra life every N points.
+        for bulletIndex in next.bullets.indices {
+            guard next.bullets[bulletIndex].isAlive else { continue }
+            let bullet = next.bullets[bulletIndex]
+            for balloonIndex in next.balloons.indices where next.balloons[balloonIndex].isAlive {
+                var balloon = next.balloons[balloonIndex]
+                let hitDist = balloon.radius + config.bulletRadius
+                if wrappedDistance(bullet.position, balloon.position) <= hitDist {
+                    next.bullets[bulletIndex].isAlive = false
+                    balloon.hp -= 1
+                    if balloon.hp <= 0 {
+                        balloon.isAlive = false
+                        pops.append(
+                            CombatBalloonPop(
+                                shooterID: bullet.ownerID,
+                                balloonID: balloon.id,
+                                points: balloon.points,
+                                position: balloon.position,
+                                isZeppelin: balloon.isZeppelin
+                            )
+                        )
+                        if let shooterIndex = next.planes.firstIndex(where: { $0.playerID == bullet.ownerID }) {
+                            next.planes[shooterIndex].balloonPoints += balloon.points
+                            let threshold = max(1, config.balloonPointsForExtraLife)
+                            while next.planes[shooterIndex].balloonPoints >= threshold {
+                                next.planes[shooterIndex].balloonPoints -= threshold
+                                let updatedLives = next.planes[shooterIndex].livesRemaining + 1
+                                next.planes[shooterIndex].livesRemaining = updatedLives
+                                next.planes[shooterIndex].originalFlight?.livesRemaining = updatedLives
+                                extraLivesAwarded.append(next.planes[shooterIndex].playerID)
+                            }
+                        }
+                    } else {
+                        armorHits.append(balloon.position)
+                    }
+                    next.balloons[balloonIndex] = balloon
+                    break
+                }
+            }
+        }
     }
 
     private func isAirborne(_ phase: CombatPlanePhase) -> Bool {

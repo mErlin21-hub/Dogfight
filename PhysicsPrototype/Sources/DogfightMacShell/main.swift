@@ -60,7 +60,7 @@ private struct PlayerBindings {
 private enum ControlAssignment: Hashable {
     case keyboard(Int)
     case controller(GCController)
-    case bot
+    case bot(BotDifficulty)
     case outToLunch
 
     var label: String {
@@ -71,7 +71,7 @@ private enum ControlAssignment: Hashable {
         case .keyboard(3): return "KEYS F / H / T"
         case .keyboard(let index): return "KEYBOARD \(index + 1)"
         case .controller: return "CONTROLLER"
-        case .bot: return "AI BOT"
+        case .bot(let difficulty): return difficulty.label
         case .outToLunch: return "OUT TO LUNCH"
         }
     }
@@ -80,10 +80,15 @@ private enum ControlAssignment: Hashable {
         self != .outToLunch
     }
 
+    var isBot: Bool {
+        if case .bot = self { return true }
+        return false
+    }
+
     var preferenceCode: String? {
         switch self {
         case .keyboard(let index): return "kb\(index)"
-        case .bot: return "bot"
+        case .bot(let difficulty): return "bot_\(difficulty.rawValue)"
         case .outToLunch: return "out"
         case .controller: return nil
         }
@@ -91,7 +96,14 @@ private enum ControlAssignment: Hashable {
 
     static func fromPreferenceCode(_ code: String?) -> ControlAssignment? {
         guard let code else { return nil }
-        if code == "bot" { return .bot }
+        if code == "bot" { return .bot(.normal) }
+        if code.hasPrefix("bot_") {
+            let raw = String(code.dropFirst(4))
+            if let diff = BotDifficulty(rawValue: raw) {
+                return .bot(diff)
+            }
+            return .bot(.normal)
+        }
         if code == "out" { return .outToLunch }
         if code.hasPrefix("kb"), let idx = Int(code.dropFirst(2)), (0..<4).contains(idx) {
             return .keyboard(idx)
@@ -249,6 +261,8 @@ final class DogfightShellViewModel: ObservableObject {
     @Published var selectedVictoryMode: MatchConfig.VictoryMode = .livesElimination
     @Published var selectedSkyTheme: SkyTheme = .classicCobalt
     @Published var selectedArenaTwist: ArenaTwist = .standard
+    @Published var selectedArenaMap: ArenaMap = .airfield
+    @Published var balloonsEnabled: Bool = false
     @Published var teamPlayEnabled: Bool = false
     @Published var sessionWins: [Int: Int] = [:]
     @Published var matchAwards: [MatchAward] = []
@@ -265,7 +279,8 @@ final class DogfightShellViewModel: ObservableObject {
     ]
 
     let effects = ArenaEffectsEngine()
-    private let fixedStep = 1.0 / 50.0
+    let fixedStep = 1.0 / 50.0
+    private(set) var previousPlanes: [Int: CombatPlaneState] = [:]
     private var matchModel: MatchModel
     private var timer: Timer?
     private var pressedKeys: Set<UInt16>
@@ -279,11 +294,18 @@ final class DogfightShellViewModel: ObservableObject {
     private var simTickCount: Int = 0
     private let soundPlayer: CleanRoomSoundPlayer
 
+    var interpolationAlpha: Double {
+        guard matchState.phase == .running else { return 1.0 }
+        return min(1.0, max(0.0, simulationAccumulator / fixedStep))
+    }
+
     init() {
         let prefs = ShellPreferences.load()
         selectedVictoryMode = prefs.victoryMode
         selectedSkyTheme = prefs.skyTheme
         selectedArenaTwist = prefs.arenaTwist
+        selectedArenaMap = prefs.arenaMap
+        balloonsEnabled = prefs.balloonsEnabled
         teamPlayEnabled = prefs.teamPlay
         isMuted = prefs.isMuted
 
@@ -295,6 +317,8 @@ final class DogfightShellViewModel: ObservableObject {
         matchModel.combatModel.config.respawnDelayUpper = 0.7
         matchModel.config.victoryMode = prefs.victoryMode
         matchModel.config.teamPlay = prefs.teamPlay
+        matchModel.config.arenaMap = prefs.arenaMap
+        matchModel.config.balloonsEnabled = prefs.balloonsEnabled
         matchModel.config.minPlayersToStart = 2
         matchModel.config.timeLimit = 180
 
@@ -461,7 +485,7 @@ final class DogfightShellViewModel: ObservableObject {
         timer?.invalidate()
         simulationAccumulator = 0
         lastTickTime = Date()
-        let newTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+        let newTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 120.0, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.tick()
             }
@@ -561,6 +585,8 @@ final class DogfightShellViewModel: ObservableObject {
             victoryMode: selectedVictoryMode,
             skyTheme: selectedSkyTheme,
             arenaTwist: selectedArenaTwist,
+            arenaMap: selectedArenaMap,
+            balloonsEnabled: balloonsEnabled,
             teamPlay: teamPlayEnabled,
             isMuted: isMuted,
             seatKinds: seatKinds
@@ -574,11 +600,12 @@ final class DogfightShellViewModel: ObservableObject {
             inputs[playerID] = keyboardInput(for: playerID)
         }
 
-        let previousPlanes = Dictionary(uniqueKeysWithValues: matchState.combat.planes.map { ($0.playerID, $0) })
+        let prevSnapshot = Dictionary(uniqueKeysWithValues: matchState.combat.planes.map { ($0.playerID, $0) })
+        previousPlanes = prevSnapshot
         let previousBulletCount = matchState.combat.bullets.count
         let result = matchModel.step(state: matchState, inputs: inputs, deltaTime: deltaTime)
-        updateStatsAndEffects(for: result, previousPlanes: previousPlanes, previousBulletCount: previousBulletCount)
-        playSounds(for: result, previousPlanes: previousPlanes)
+        updateStatsAndEffects(for: result, previousPlanes: prevSnapshot, previousBulletCount: previousBulletCount)
+        playSounds(for: result, previousPlanes: prevSnapshot)
         matchState = result.state
     }
 
@@ -651,6 +678,29 @@ final class DogfightShellViewModel: ObservableObject {
             effects.cloudOccupancy[plane.playerID] = isInCloud
             if wasInCloud && !isInCloud && plane.isAlive {
                 effects.emitCloudWake(at: plane.flight.position, velocity: plane.flight.velocity)
+            }
+        }
+
+        for pop in result.balloonPops {
+            let popColor = pop.isZeppelin
+                ? Color(red: 0.85, green: 0.88, blue: 0.94)
+                : Color(red: 0.92, green: 0.28, blue: 0.18)
+            effects.emitExplosion(at: pop.position, color: popColor, heavy: pop.isZeppelin)
+            if pop.shooterID != nil && pop.points > 0 {
+                let text = pop.isZeppelin ? "+\(pop.points) ZEP" : "+\(pop.points)"
+                effects.emitCallout(at: pop.position, text: text, color: pop.isZeppelin ? Color(red: 1.0, green: 0.88, blue: 0.30) : .white)
+            }
+        }
+        for hitPos in result.balloonArmorHits {
+            effects.emitMuzzleFlash(at: hitPos, velocity: Vector2(x: 0, y: 80))
+        }
+        for awardedID in result.extraLivesAwarded {
+            if let plane = result.state.combat.planes.first(where: { $0.playerID == awardedID }) {
+                effects.emitCallout(
+                    at: plane.flight.position,
+                    text: "+1 LIFE!",
+                    color: Color(red: 0.46, green: 1.0, blue: 0.35)
+                )
             }
         }
 
@@ -730,6 +780,18 @@ final class DogfightShellViewModel: ObservableObject {
             }
         }
 
+        for pop in result.balloonPops {
+            let pan = CleanRoomSoundPlayer.pan(forArenaX: pop.position.x)
+            soundPlayer.play(pop.isZeppelin ? .midAirCrunch : .crash, pan: pan)
+        }
+        for hitPos in result.balloonArmorHits {
+            soundPlayer.play(.hangarClang, pan: CleanRoomSoundPlayer.pan(forArenaX: hitPos.x))
+        }
+        for awardedID in result.extraLivesAwarded {
+            let x = result.state.combat.planes.first(where: { $0.playerID == awardedID })?.flight.position.x ?? 960
+            soundPlayer.play(.engineRestart, pan: CleanRoomSoundPlayer.pan(forArenaX: x))
+        }
+
         if result.finished, result.state.winnerPlayerID != nil {
             soundPlayer.silenceEngines()
             soundPlayer.play(.cue, pan: 0)
@@ -781,11 +843,12 @@ final class DogfightShellViewModel: ObservableObject {
             return input(using: bindings)
         case .controller(let controller):
             return controllerInput(controller)
-        case .bot:
+        case .bot(let difficulty):
             return botPilot.decideInput(
                 for: playerID,
                 state: matchState.combat,
                 teamPlay: teamPlayEnabled,
+                difficulty: difficulty,
                 tick: simTickCount
             )
         case .outToLunch:
@@ -853,6 +916,8 @@ final class DogfightShellViewModel: ObservableObject {
                  DogfightKeyCode.two.rawValue,
                  DogfightKeyCode.three.rawValue,
                  DogfightKeyCode.four.rawValue,
+                 DogfightKeyCode.b.rawValue,
+                 DogfightKeyCode.g.rawValue,
                  DogfightKeyCode.t.rawValue,
                  DogfightKeyCode.space.rawValue,
                  DogfightKeyCode.returnKey.rawValue:
@@ -892,6 +957,12 @@ final class DogfightShellViewModel: ObservableObject {
                 return true
             case DogfightKeyCode.four.rawValue:
                 cycleSeatAssignment(3)
+                return true
+            case DogfightKeyCode.b.rawValue:
+                cycleArenaMap()
+                return true
+            case DogfightKeyCode.g.rawValue:
+                toggleBalloons()
                 return true
             case DogfightKeyCode.t.rawValue:
                 toggleTeamPlay()
@@ -938,15 +1009,17 @@ final class DogfightShellViewModel: ObservableObject {
         guard matchState.phase == .waiting,
               let index = matchState.seats.firstIndex(where: { $0.playerID == playerID }) else { return }
         let current = controlAssignments[playerID] ?? .outToLunch
+        let botOptions: [ControlAssignment] = BotDifficulty.allCases.map(ControlAssignment.bot)
         let allAssignments = (0..<4).map(ControlAssignment.keyboard)
             + GCController.controllers().map(ControlAssignment.controller)
-            + [.bot, .outToLunch]
+            + botOptions
+            + [.outToLunch]
         let occupiedAssignments = Set<ControlAssignment>(controlAssignments.compactMap { assignedPlayerID, assignment in
-            guard assignedPlayerID != playerID, assignment.isActive, assignment != .bot else { return nil }
+            guard assignedPlayerID != playerID, assignment.isActive, !assignment.isBot else { return nil }
             return assignment
         })
         let availableAssignments = allAssignments.filter {
-            $0 == current || $0 == .bot || !$0.isActive || !occupiedAssignments.contains($0)
+            $0 == current || $0.isBot || !$0.isActive || !occupiedAssignments.contains($0)
         }
         let currentIndex = availableAssignments.firstIndex(of: current) ?? -1
         let next = availableAssignments[(currentIndex + 1) % availableAssignments.count]
@@ -962,8 +1035,21 @@ final class DogfightShellViewModel: ObservableObject {
         savePreferences()
     }
 
+    func toggleBalloons() {
+        guard matchState.phase == .waiting else { return }
+        balloonsEnabled.toggle()
+        savePreferences()
+    }
+
+    func botDifficulty(for playerID: Int) -> BotDifficulty? {
+        if case .bot(let diff) = controlAssignments[playerID] {
+            return diff
+        }
+        return nil
+    }
+
     func isBotSeat(_ playerID: Int) -> Bool {
-        controlAssignments[playerID] == .bot
+        botDifficulty(for: playerID) != nil
     }
 
     func canStartMatch() -> Bool {
@@ -1004,6 +1090,14 @@ final class DogfightShellViewModel: ObservableObject {
         savePreferences()
     }
 
+    func cycleArenaMap() {
+        guard matchState.phase == .waiting else { return }
+        let all = ArenaMap.allCases
+        guard let idx = all.firstIndex(of: selectedArenaMap) else { return }
+        selectedArenaMap = all[(idx + 1) % all.count]
+        savePreferences()
+    }
+
     func victoryModeLabel() -> String {
         switch selectedVictoryMode {
         case .livesElimination:
@@ -1024,6 +1118,8 @@ final class DogfightShellViewModel: ObservableObject {
         model.combatModel.config.respawnDelayUpper = 0.7
         model.config.victoryMode = selectedVictoryMode
         model.config.teamPlay = teamPlayEnabled
+        model.config.arenaMap = selectedArenaMap
+        model.config.balloonsEnabled = balloonsEnabled
         model.config.minPlayersToStart = 2
         model.config.timeLimit = 180
         return model
@@ -1058,17 +1154,22 @@ final class DogfightShellViewModel: ObservableObject {
         guard matchState.phase == .waiting, canStartMatch() else { return }
         matchStats.removeAll()
         matchAwards.removeAll()
+        previousPlanes.removeAll()
         effects.reset()
         botPilot.reset(seed: UInt64.random(in: 1...UInt64.max))
         simTickCount = 0
         matchModel.config.victoryMode = selectedVictoryMode
         matchModel.config.teamPlay = teamPlayEnabled
+        matchModel.config.arenaMap = selectedArenaMap
+        matchModel.config.balloonsEnabled = balloonsEnabled
         matchModel.config.killLimit = 10
         matchModel.config.timeLimit = 180
         matchModel.combatModel.config.startingLives = selectedArenaTwist == .suddenDeath ? 1 : 10
         matchModel.combatModel.config.crosswindFixedPerTick = 0
         matchModel.combatModel.config.isDynamicWindEnabled = selectedArenaTwist == .dynamicWind
         matchModel.combatModel.config.teamPlay = teamPlayEnabled
+        matchModel.combatModel.config.arenaMap = selectedArenaMap
+        matchModel.combatModel.config.balloonsEnabled = balloonsEnabled
         matchState.timeRemaining = matchModel.config.timeLimit
         for index in matchState.seats.indices {
             matchState.seats[index].isReady = matchState.seats[index].isActive
@@ -1082,6 +1183,7 @@ final class DogfightShellViewModel: ObservableObject {
         effects.reset()
         matchStats.removeAll()
         matchAwards.removeAll()
+        previousPlanes.removeAll()
         botPilot.reset(seed: UInt64.random(in: 1...UInt64.max))
         simTickCount = 0
         matchModel = makeFreshMatchModel()
@@ -1104,7 +1206,11 @@ final class DogfightShellViewModel: ObservableObject {
     }
 
     func bindingsSummary() -> String {
-        "1-4 seats   M mode   N rules   T teams   V sky   Space start   P pause   Esc menu"
+        "1-4 seats   M mode   B map   G balloons   N rules   T teams   V sky   Space start"
+    }
+
+    func balloonPoints(for playerID: Int) -> Int {
+        matchState.combat.planes.first(where: { $0.playerID == playerID })?.balloonPoints ?? 0
     }
 
     func assignmentLabel(for playerID: Int) -> String {
@@ -1291,11 +1397,21 @@ struct DogfightShellView: View {
                         Rectangle()
                             .fill(playerColor(for: seat.playerID).opacity(seat.isActive ? 0.95 : 0.22))
                             .frame(width: 44, height: 3)
+                        if seat.isActive && viewModel.balloonsEnabled {
+                            let pts = viewModel.balloonPoints(for: seat.playerID)
+                            HStack(spacing: 2) {
+                                ForEach(0..<5, id: \.self) { i in
+                                    Circle()
+                                        .fill(i < pts ? Color.yellow : Color.black.opacity(0.32))
+                                        .frame(width: 4, height: 4)
+                                }
+                            }
+                        }
                         if seat.isActive && (viewModel.isBotSeat(seat.playerID) || viewModel.teamPlayEnabled) {
                             let tag: String = {
                                 let parts = [
                                     viewModel.teamPlayEnabled ? "T\(MatchModel.teamID(for: seat.playerID) + 1)" : nil,
-                                    viewModel.isBotSeat(seat.playerID) ? "BOT" : nil
+                                    viewModel.botDifficulty(for: seat.playerID)?.shortTag
                                 ].compactMap { $0 }
                                 return parts.joined(separator: "·")
                             }()
@@ -1498,6 +1614,42 @@ struct DogfightShellView: View {
                 .buttonStyle(.plain)
 
                 Button {
+                    viewModel.cycleArenaMap()
+                } label: {
+                    HStack(spacing: 10) {
+                        keycap("B")
+                        Text("MAP")
+                            .font(.system(size: 13, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.65))
+                            .frame(width: 56, alignment: .leading)
+                        Text(viewModel.selectedArenaMap.label)
+                            .font(.system(size: 15, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.white)
+                        Spacer()
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    viewModel.toggleBalloons()
+                } label: {
+                    HStack(spacing: 10) {
+                        keycap("G")
+                        Text("BLN")
+                            .font(.system(size: 13, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.65))
+                            .frame(width: 56, alignment: .leading)
+                        Text(viewModel.balloonsEnabled ? "ON (+1 LIFE / 5 PTS)" : "OFF")
+                            .font(.system(size: 15, weight: .bold, design: .monospaced))
+                            .foregroundStyle(viewModel.balloonsEnabled ? Color.yellow : .white)
+                        Spacer()
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                Button {
                     viewModel.cycleSkyTheme()
                 } label: {
                     HStack(spacing: 10) {
@@ -1588,17 +1740,63 @@ struct DogfightShellView: View {
             xScale: xScale
         )
 
-        for plane in state.combat.planes {
+        let alpha = viewModel.interpolationAlpha
+        let fixedStep = viewModel.fixedStep
+
+        for balloon in state.combat.balloons where balloon.isAlive {
+            let backOffset = (1.0 - alpha) * fixedStep
+            var bx = balloon.position.x - balloon.velocity.x * backOffset
+            if bx < 0 { bx += arenaBounds.x }
+            if bx > arenaBounds.x { bx -= arenaBounds.x }
+            let by = balloon.position.y
             let point = CGPoint(
-                x: plane.flight.position.x * xScale,
-                y: runwayCenterY - ((plane.flight.position.y - groundAltitude) * altitudeScale)
+                x: bx * xScale,
+                y: runwayCenterY - ((by - groundAltitude) * altitudeScale)
+            )
+            VectorBalloonRenderer.draw(
+                in: ctx,
+                balloon: balloon,
+                at: point,
+                scale: max(0.75, CGFloat(size.width / 1200.0)),
+                pulsePhase: viewModel.pulsePhase
+            )
+        }
+
+        for plane in state.combat.planes {
+            let renderPos: Vector2
+            let renderAngle: Double
+            if plane.isAlive,
+               let prev = viewModel.previousPlanes[plane.playerID],
+               prev.isAlive,
+               (prev.phase == plane.phase || (prev.phase != .runway && plane.phase != .runway)) {
+                var dx = plane.flight.position.x - prev.flight.position.x
+                if dx > arenaBounds.x * 0.5 { dx -= arenaBounds.x }
+                if dx < -arenaBounds.x * 0.5 { dx += arenaBounds.x }
+                var ix = prev.flight.position.x + dx * alpha
+                if ix < 0 { ix += arenaBounds.x }
+                if ix > arenaBounds.x { ix -= arenaBounds.x }
+                let iy = prev.flight.position.y + (plane.flight.position.y - prev.flight.position.y) * alpha
+                renderPos = Vector2(x: ix, y: iy)
+
+                var da = plane.flight.angle - prev.flight.angle
+                while da <= -.pi { da += .pi * 2 }
+                while da > .pi { da -= .pi * 2 }
+                renderAngle = abs(da) <= 0.65 ? prev.flight.angle + da * alpha : plane.flight.angle
+            } else {
+                renderPos = plane.flight.position
+                renderAngle = plane.flight.angle
+            }
+
+            let point = CGPoint(
+                x: renderPos.x * xScale,
+                y: runwayCenterY - ((renderPos.y - groundAltitude) * altitudeScale)
             )
 
             if plane.isAlive {
                 drawPlane(
                     in: ctx,
                     at: point,
-                    angle: plane.flight.angle,
+                    angle: renderAngle,
                     playerID: plane.playerID,
                     spriteSize: CGSize(width: spriteW, height: spriteH),
                     engineRunning: plane.originalFlight?.mode == .runway || plane.originalFlight?.mode == .flight
@@ -1615,9 +1813,19 @@ struct DogfightShellView: View {
         }
 
         for bullet in state.combat.bullets {
+            let renderBulletPos: Vector2
+            if bullet.age >= fixedStep {
+                let back = (1.0 - alpha) * fixedStep
+                renderBulletPos = Vector2(
+                    x: bullet.position.x - bullet.velocity.x * back,
+                    y: bullet.position.y - bullet.velocity.y * back
+                )
+            } else {
+                renderBulletPos = bullet.position
+            }
             let point = CGPoint(
-                x: bullet.position.x * xScale,
-                y: runwayCenterY - ((bullet.position.y - groundAltitude) * altitudeScale)
+                x: renderBulletPos.x * xScale,
+                y: runwayCenterY - ((renderBulletPos.y - groundAltitude) * altitudeScale)
             )
             let tailLen: CGFloat = theme.brightTracers ? 22 : 14
             let tail = CGPoint(x: point.x - CGFloat(sign(of: bullet.velocity.x)) * tailLen, y: point.y + CGFloat(sign(of: bullet.velocity.y)) * 4)
@@ -1762,7 +1970,52 @@ struct DogfightShellView: View {
         }
     }
 
+    private func drawWindsock(in context: GraphicsContext, poleX: CGFloat, baseY: CGFloat) {
+        let windNorm = viewModel.currentWindNormalized()
+        let absWind = abs(windNorm)
+        let poleTopY = baseY - 24
+        var pole = Path()
+        pole.move(to: CGPoint(x: poleX, y: baseY + 1))
+        pole.addLine(to: CGPoint(x: poleX, y: poleTopY))
+        context.stroke(pole, with: .color(Color.white.opacity(0.90)), lineWidth: 2)
+
+        let dir: CGFloat = windNorm >= 0 ? 1 : -1
+        let flutter = CGFloat(sin(viewModel.effects.windsockPhase) * (1.5 + absWind * 3.5))
+        let length: CGFloat = 10 + CGFloat(absWind) * 20
+        let maxDroop: CGFloat = 13.0 * CGFloat(1.0 - min(1.0, absWind * 1.15))
+        let segCount = 4
+        for seg in 0..<segCount {
+            let t0 = CGFloat(seg) / CGFloat(segCount)
+            let t1 = CGFloat(seg + 1) / CGFloat(segCount)
+            let x0 = poleX + dir * length * t0
+            let x1 = poleX + dir * length * t1
+            let droop0 = maxDroop * t0 + flutter * t0
+            let droop1 = maxDroop * t1 + flutter * t1
+            let h0: CGFloat = 6.0 - t0 * 2.8
+            let h1: CGFloat = 6.0 - t1 * 2.8
+            var sock = Path()
+            sock.move(to: CGPoint(x: x0, y: poleTopY + droop0))
+            sock.addLine(to: CGPoint(x: x1, y: poleTopY + droop1))
+            sock.addLine(to: CGPoint(x: x1, y: poleTopY + droop1 + h1))
+            sock.addLine(to: CGPoint(x: x0, y: poleTopY + droop0 + h0))
+            sock.closeSubpath()
+            context.fill(sock, with: .color(seg % 2 == 0 ? Color(red: 1.0, green: 0.34, blue: 0.12) : .white))
+        }
+    }
+
     private func drawHangars(in context: GraphicsContext, size: CGSize, groundY: CGFloat) {
+        switch viewModel.selectedArenaMap {
+        case .canyon:
+            drawCanyonObstacles(in: context, size: size, groundY: groundY)
+            return
+        case .carrier:
+            // Open steel flight deck with zero blocking runway obstacles;
+            // the control island is rendered in the non-colliding background layer.
+            return
+        case .airfield:
+            break
+        }
+
         // Exact recovered Bitplane-5 hangar bounds (0x00c4ec3c..0x00c4ec9e): 0..16, 152..184, 320..336 of 336 px.
         let hangarSpecs: [(start: CGFloat, end: CGFloat)] = [
             (0.0 / 336.0, 16.0 / 336.0),
@@ -1794,19 +2047,15 @@ struct DogfightShellView: View {
             let wallTop = groundY - height
             let peakY = wallTop - height * 0.36
 
-            // Ground shadow strip.
             context.fill(
                 Path(CGRect(x: x - 4, y: groundY - 2, width: width + 8, height: 5)),
                 with: .color(Color.black.opacity(0.28))
             )
-
-            // Concrete foundation plinth.
             context.fill(
                 Path(CGRect(x: x - 1, y: groundY - 4, width: width + 2, height: 4)),
                 with: .color(Color(red: 0.45, green: 0.46, blue: 0.44))
             )
 
-            // Main wall + corrugated vertical siding.
             let wall = CGRect(x: x, y: wallTop, width: width, height: height - 4)
             context.fill(Path(wall), with: .color(wallColor))
             var seamX = x + 6
@@ -1818,7 +2067,6 @@ struct DogfightShellView: View {
                 seamX += 7
             }
 
-            // Gable triangle fill below overhanging roof.
             var gable = Path()
             gable.move(to: CGPoint(x: x, y: wallTop + 1))
             gable.addLine(to: CGPoint(x: x + width * 0.5, y: peakY + 2))
@@ -1826,7 +2074,6 @@ struct DogfightShellView: View {
             gable.closeSubpath()
             context.fill(gable, with: .color(wallColor.opacity(0.92)))
 
-            // Overhanging pitched roof + trim + ridge beam.
             var roof = Path()
             roof.move(to: CGPoint(x: x - 5, y: wallTop + 2))
             roof.addLine(to: CGPoint(x: x + width * 0.5, y: peakY))
@@ -1842,7 +2089,6 @@ struct DogfightShellView: View {
             leftSlope.addLine(to: CGPoint(x: x + width * 0.5, y: peakY))
             context.stroke(leftSlope, with: .color(roofHighlight), lineWidth: 1.5)
 
-            // Framed double hangar door with subtle cross-brace.
             let doorW = width * 0.44
             let doorH = height * 0.60
             let doorX = x + (width - doorW) * 0.5
@@ -1855,7 +2101,6 @@ struct DogfightShellView: View {
             centerLine.addLine(to: CGPoint(x: doorRect.midX, y: groundY))
             context.stroke(centerLine, with: .color(Color.black.opacity(theme.litHangars ? 0.35 : 0.45)), lineWidth: 1)
 
-            // Small framed side windows on the wider center hangar.
             if idx == 1 {
                 let winColor = theme.litHangars
                     ? Color(red: 1.0, green: 0.85, blue: 0.38)
@@ -1865,64 +2110,159 @@ struct DogfightShellView: View {
                     context.fill(Path(winRect), with: .color(winColor))
                     context.stroke(Path(winRect), with: .color(Color.black.opacity(0.5)), lineWidth: 1)
                 }
-
-                // Bidirectional windsock driven by live wind direction and speed.
-                let windNorm = viewModel.currentWindNormalized()
-                let absWind = abs(windNorm)
-                let poleX = x + width * 0.5
-                let poleTopY = peakY - 24
-                var pole = Path()
-                pole.move(to: CGPoint(x: poleX, y: peakY + 1))
-                pole.addLine(to: CGPoint(x: poleX, y: poleTopY))
-                context.stroke(pole, with: .color(Color.white.opacity(0.90)), lineWidth: 2)
-
-                let dir: CGFloat = windNorm >= 0 ? 1 : -1
-                let flutter = CGFloat(sin(viewModel.effects.windsockPhase) * (1.5 + absWind * 3.5))
-                let length: CGFloat = 10 + CGFloat(absWind) * 20
-                let maxDroop: CGFloat = 13.0 * CGFloat(1.0 - min(1.0, absWind * 1.15))
-                let segCount = 4
-                for seg in 0..<segCount {
-                    let t0 = CGFloat(seg) / CGFloat(segCount)
-                    let t1 = CGFloat(seg + 1) / CGFloat(segCount)
-                    let x0 = poleX + dir * length * t0
-                    let x1 = poleX + dir * length * t1
-                    let droop0 = maxDroop * t0 + flutter * t0
-                    let droop1 = maxDroop * t1 + flutter * t1
-                    let h0: CGFloat = 6.0 - t0 * 2.8
-                    let h1: CGFloat = 6.0 - t1 * 2.8
-                    var sock = Path()
-                    sock.move(to: CGPoint(x: x0, y: poleTopY + droop0))
-                    sock.addLine(to: CGPoint(x: x1, y: poleTopY + droop1))
-                    sock.addLine(to: CGPoint(x: x1, y: poleTopY + droop1 + h1))
-                    sock.addLine(to: CGPoint(x: x0, y: poleTopY + droop0 + h0))
-                    sock.closeSubpath()
-                    context.fill(sock, with: .color(seg % 2 == 0 ? Color(red: 1.0, green: 0.34, blue: 0.12) : .white))
-                }
+                drawWindsock(in: context, poleX: x + width * 0.5, baseY: peakY)
             }
         }
     }
 
+    private func drawCanyonObstacles(in context: GraphicsContext, size: CGSize, groundY: CGFloat) {
+        let darkRock = Color(red: 0.40, green: 0.20, blue: 0.12)
+        let midRock = Color(red: 0.62, green: 0.33, blue: 0.18)
+        let lightRock = Color(red: 0.80, green: 0.50, blue: 0.29)
+        // Symmetrical 22 px-tall solid mesas matching canyonObstacleBounds (y = 216..238).
+        let hMesa = size.height * (22.0 / 238.0)
+        let specs: [(start: CGFloat, end: CGFloat)] = [
+            (0.0 / 336.0, 12.0 / 336.0),
+            (156.0 / 336.0, 180.0 / 336.0),
+            (324.0 / 336.0, 336.0 / 336.0)
+        ]
+
+        for (idx, spec) in specs.enumerated() {
+            let x = size.width * spec.start
+            let w = size.width * (spec.end - spec.start)
+            var mesa = Path()
+            mesa.move(to: CGPoint(x: x - 3, y: groundY))
+            mesa.addLine(to: CGPoint(x: x + 1, y: groundY - hMesa))
+            mesa.addLine(to: CGPoint(x: x + w * 0.28, y: groundY - hMesa - 5))
+            mesa.addLine(to: CGPoint(x: x + w * 0.72, y: groundY - hMesa - 5))
+            mesa.addLine(to: CGPoint(x: x + w - 1, y: groundY - hMesa))
+            mesa.addLine(to: CGPoint(x: x + w + 3, y: groundY))
+            mesa.closeSubpath()
+            context.fill(mesa, with: .color(midRock))
+            for frac in [CGFloat(0.32), 0.66] {
+                let sy = groundY - hMesa * frac
+                context.fill(
+                    Path(CGRect(x: x + 1, y: sy, width: w - 2, height: 4)),
+                    with: .color(frac > 0.5 ? lightRock.opacity(0.68) : darkRock.opacity(0.55))
+                )
+            }
+            context.stroke(mesa, with: .color(darkRock), lineWidth: 1.8)
+            if idx == 1 {
+                drawWindsock(in: context, poleX: x + w * 0.5, baseY: groundY - hMesa - 5)
+            }
+        }
+    }
+
+    private func drawCarrierIsland(in context: GraphicsContext, size: CGSize, groundY: CGFloat) {
+        // Non-colliding background superstructure behind the wide-open flight deck.
+        let ix = size.width * (150.0 / 336.0)
+        let iw = size.width * (36.0 / 336.0)
+        let ih = size.height * (38.0 / 238.0)
+        let steel = Color(red: 0.30, green: 0.38, blue: 0.48).opacity(0.70)
+        let steelDark = Color(red: 0.16, green: 0.22, blue: 0.30).opacity(0.78)
+        let deckLight = Color(red: 0.48, green: 0.56, blue: 0.66).opacity(0.72)
+
+        let tower = CGRect(x: ix, y: groundY - ih, width: iw, height: ih)
+        context.fill(Path(tower), with: .color(steel))
+        context.stroke(Path(tower), with: .color(steelDark), lineWidth: 1.5)
+
+        let bridge = CGRect(x: ix - 10, y: groundY - ih * 0.72, width: iw + 20, height: 14)
+        context.fill(Path(bridge), with: .color(deckLight))
+        context.stroke(Path(bridge), with: .color(steelDark), lineWidth: 1.2)
+        let winColor = viewModel.selectedSkyTheme.litHangars
+            ? Color(red: 1.0, green: 0.88, blue: 0.36).opacity(0.85)
+            : Color(red: 0.22, green: 0.54, blue: 0.78).opacity(0.65)
+        for j in 0..<5 {
+            let wx = bridge.minX + 6 + CGFloat(j) * ((bridge.width - 18) / 4.0)
+            context.fill(Path(CGRect(x: wx, y: bridge.minY + 4, width: 6, height: 5)), with: .color(winColor))
+        }
+
+        let mastX = ix + iw * 0.5
+        let mastTopY = groundY - ih - 22
+        var mast = Path()
+        mast.move(to: CGPoint(x: mastX, y: groundY - ih))
+        mast.addLine(to: CGPoint(x: mastX, y: mastTopY))
+        context.stroke(mast, with: .color(steelDark), lineWidth: 2)
+        let sweep = CGFloat(abs(cos(viewModel.pulsePhase * 2.4))) * 24.0 + 4.0
+        context.fill(
+            Path(CGRect(x: mastX - sweep * 0.5, y: mastTopY - 3, width: sweep, height: 4)),
+            with: .color(Color.white.opacity(0.65))
+        )
+        drawWindsock(in: context, poleX: ix + iw * 0.20, baseY: groundY - ih)
+    }
+
     private func drawTerrain(in context: GraphicsContext, size: CGSize, groundY: CGFloat) {
         let theme = viewModel.selectedSkyTheme
-        var hills = Path()
-        hills.move(to: CGPoint(x: 0, y: groundY))
+        switch viewModel.selectedArenaMap {
+        case .airfield:
+            var hills = Path()
+            hills.move(to: CGPoint(x: 0, y: groundY))
+            let hillMaxHeight = size.height * (48.0 / 256.0)
+            let step: CGFloat = 18
+            var x: CGFloat = 0
+            while x <= size.width {
+                let normalized = Double(x / size.width)
+                let ridge = hillMaxHeight * (0.60 + sin(normalized * .pi * 5) * 0.25 + sin(normalized * .pi * 11) * 0.12)
+                hills.addLine(to: CGPoint(x: x, y: groundY - ridge))
+                x += step
+            }
+            hills.addLine(to: CGPoint(x: size.width, y: groundY))
+            hills.closeSubpath()
+            context.fill(hills, with: .color(theme.hillColor))
 
-        let hillMaxHeight = size.height * (48.0 / 256.0)
-        let step: CGFloat = 18
-        var x: CGFloat = 0
-        while x <= size.width {
-            let normalized = Double(x / size.width)
-            let ridge = hillMaxHeight * (0.60 + sin(normalized * .pi * 5) * 0.25 + sin(normalized * .pi * 11) * 0.12)
-            hills.addLine(to: CGPoint(x: x, y: groundY - ridge))
-            x += step
+            let ground = CGRect(x: 0, y: groundY, width: size.width, height: size.height - groundY)
+            context.fill(Path(ground), with: .color(theme.groundColor))
+            context.fill(Path(CGRect(x: 0, y: groundY, width: size.width, height: 2)), with: .color(theme.groundEdgeColor))
+
+        case .canyon:
+            var ridge = Path()
+            ridge.move(to: CGPoint(x: 0, y: groundY))
+            let maxH = size.height * (64.0 / 256.0)
+            var x: CGFloat = 0
+            while x <= size.width {
+                let n = Double(x / size.width)
+                let h = maxH * (0.48 + sin(n * .pi * 4 + 0.4) * 0.24 + cos(n * .pi * 9) * 0.14)
+                ridge.addLine(to: CGPoint(x: x, y: groundY - h))
+                x += 22
+            }
+            ridge.addLine(to: CGPoint(x: size.width, y: groundY))
+            ridge.closeSubpath()
+            context.fill(ridge, with: .color(Color(red: 0.36, green: 0.19, blue: 0.14).opacity(0.85)))
+
+            let desert = CGRect(x: 0, y: groundY, width: size.width, height: size.height - groundY)
+            context.fill(Path(desert), with: .color(Color(red: 0.68, green: 0.44, blue: 0.24)))
+            context.fill(Path(CGRect(x: 0, y: groundY, width: size.width, height: 2)), with: .color(Color(red: 0.86, green: 0.64, blue: 0.36)))
+
+        case .carrier:
+            // Deep rolling ocean horizon behind the steel flight deck
+            var waves = Path()
+            waves.move(to: CGPoint(x: 0, y: size.height))
+            let waveBase = groundY - 12
+            var x: CGFloat = 0
+            while x <= size.width {
+                let wy = waveBase + CGFloat(sin(Double(x) * 0.03 + viewModel.pulsePhase * 1.8) * 3.5)
+                waves.addLine(to: CGPoint(x: x, y: wy))
+                x += 16
+            }
+            waves.addLine(to: CGPoint(x: size.width, y: size.height))
+            waves.closeSubpath()
+            context.fill(waves, with: .color(Color(red: 0.05, green: 0.26, blue: 0.48)))
+
+            // Draw control island in the non-colliding background behind planes.
+            drawCarrierIsland(in: context, size: size, groundY: groundY)
+
+            let deck = CGRect(x: 0, y: groundY, width: size.width, height: size.height - groundY)
+            context.fill(Path(deck), with: .color(Color(red: 0.24, green: 0.27, blue: 0.31)))
+            context.fill(Path(CGRect(x: 0, y: groundY, width: size.width, height: 2)), with: .color(Color(red: 0.88, green: 0.72, blue: 0.18)))
+            var dashX: CGFloat = 20
+            while dashX < size.width - 20 {
+                context.fill(
+                    Path(CGRect(x: dashX, y: groundY + 3, width: 28, height: 2)),
+                    with: .color(Color.white.opacity(0.65))
+                )
+                dashX += 58
+            }
         }
-        hills.addLine(to: CGPoint(x: size.width, y: groundY))
-        hills.closeSubpath()
-        context.fill(hills, with: .color(theme.hillColor))
-
-        let ground = CGRect(x: 0, y: groundY, width: size.width, height: size.height - groundY)
-        context.fill(Path(ground), with: .color(theme.groundColor))
-        context.fill(Path(CGRect(x: 0, y: groundY, width: size.width, height: 2)), with: .color(theme.groundEdgeColor))
     }
 
     private func playerColor(for playerID: Int) -> Color {

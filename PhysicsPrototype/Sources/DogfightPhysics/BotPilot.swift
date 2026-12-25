@@ -9,6 +9,76 @@ import Foundation
 /// Speed delta table (`FlightModelOriginal.turnDeltaTable`):
 /// `[0, 0, -1, -3, -1, 0, 0, 0, 1, 3, 1, 0]` — shallow climbs (nibbles 1 and 5, ±30°)
 /// have zero speed loss, so bots can smoothly climb across the entire 240–880 sky.
+public enum BotDifficulty: String, CaseIterable, Equatable, Sendable {
+    case easy
+    case normal
+    case ace
+
+    public var label: String {
+        switch self {
+        case .easy: return "AI BOT · EASY"
+        case .normal: return "AI BOT · NORMAL"
+        case .ace: return "AI BOT · ACE"
+        }
+    }
+
+    public var shortTag: String {
+        switch self {
+        case .easy: return "EASY"
+        case .normal: return "BOT"
+        case .ace: return "ACE"
+        }
+    }
+
+    fileprivate var reactionRange: (Int, Int) {
+        switch self {
+        case .easy: return (16, 24)
+        case .normal: return (10, 17)
+        case .ace: return (6, 10)
+        }
+    }
+
+    fileprivate var aimDriftAmplitude: Double {
+        switch self {
+        case .easy: return 0.22
+        case .normal: return 0.10
+        case .ace: return 0.04
+        }
+    }
+
+    fileprivate var leadMultiplier: Double {
+        switch self {
+        case .easy: return 0.55
+        case .normal: return 1.0
+        case .ace: return 1.2
+        }
+    }
+
+    fileprivate var fireCooldownRange: (Int, Int) {
+        switch self {
+        case .easy: return (38, 68)
+        case .normal: return (22, 46)
+        case .ace: return (12, 24)
+        }
+    }
+
+    fileprivate var recoveryFireCooldownRange: (Int, Int) {
+        switch self {
+        case .easy: return (28, 46)
+        case .normal: return (16, 30)
+        case .ace: return (10, 18)
+        }
+    }
+
+    fileprivate var zoomRange: (Double, Double) {
+        switch self {
+        case .easy: return (0.22, 0.40)
+        case .normal: return (0.28, 0.58)
+        case .ace: return (0.45, 0.72)
+        }
+    }
+}
+
 public struct BotPilot: Sendable {
     private enum Maneuver: Sendable {
         case climbOut(targetY: Double, ticksLeft: Int)
@@ -92,6 +162,7 @@ public struct BotPilot: Sendable {
         for playerID: Int,
         state: CombatState,
         teamPlay: Bool = false,
+        difficulty: BotDifficulty = .normal,
         tick: Int = 0
     ) -> CombatInput {
         guard let me = state.planes.first(where: { $0.playerID == playerID }), me.isAlive else {
@@ -106,24 +177,32 @@ public struct BotPilot: Sendable {
                 ^ 0x94D049BB133111EB
             var brain = BotBrain(rng: mixedSeed)
             brain.preferredAltitude = brain.randomDouble(500, 820)
-            brain.zoomTendency = brain.randomDouble(0.28, 0.58)
-            brain.reactionTicks = brain.randomInt(10, 17) // 200..340 ms human reaction cadence
+            brain.zoomTendency = brain.randomDouble(difficulty.zoomRange.0, difficulty.zoomRange.1)
+            brain.reactionTicks = brain.randomInt(difficulty.reactionRange.0, difficulty.reactionRange.1)
             brain.extraRunwaySpeed = brain.randomInt(0, 20)
             brain.aimPhase = brain.randomDouble(0, .pi * 2)
-            brain.fireCooldownTicks = brain.randomInt(16, 34)
+            brain.fireCooldownTicks = brain.randomInt(difficulty.fireCooldownRange.0, difficulty.fireCooldownRange.1)
             brains[playerID] = brain
         }
 
         if let orig = me.originalFlight {
             var brain = brains[playerID]!
-            let input = decideOriginalInput(me: me, orig: orig, state: state, teamPlay: teamPlay, tick: tick, brain: &brain)
+            let input = decideOriginalInput(
+                me: me,
+                orig: orig,
+                state: state,
+                teamPlay: teamPlay,
+                difficulty: difficulty,
+                tick: tick,
+                brain: &brain
+            )
             brain.lastMode = orig.mode
             brains[playerID] = brain
             return input
         }
 
         var brain = brains[playerID]!
-        let input = decideLegacyInput(me: me, state: state, teamPlay: teamPlay, tick: tick, brain: &brain)
+        let input = decideLegacyInput(me: me, state: state, teamPlay: teamPlay, difficulty: difficulty, tick: tick, brain: &brain)
         brains[playerID] = brain
         return input
     }
@@ -157,6 +236,7 @@ public struct BotPilot: Sendable {
         orig: FlightOriginalState,
         state: CombatState,
         teamPlay: Bool,
+        difficulty: BotDifficulty,
         tick: Int,
         brain: inout BotBrain
     ) -> CombatInput {
@@ -268,7 +348,27 @@ public struct BotPilot: Sendable {
                         continue
                     }
                     shouldFire = true
-                    brain.fireCooldownTicks = brain.randomInt(16, 30)
+                    brain.fireCooldownTicks = brain.randomInt(
+                        difficulty.recoveryFireCooldownRange.0,
+                        difficulty.recoveryFireCooldownRange.1
+                    )
+                    break
+                }
+            }
+
+            if !shouldFire && brain.fireCooldownTicks == 0 {
+                for balloon in state.balloons where balloon.isAlive {
+                    let vec = computeWrappedVector(from: me.flight.position, to: balloon.position)
+                    let dist = hypot(vec.dx, vec.dy)
+                    guard dist < 740,
+                          abs(wrapAngle(atan2(vec.dy, vec.dx) - me.flight.angle)) < 0.28 else {
+                        continue
+                    }
+                    shouldFire = true
+                    brain.fireCooldownTicks = brain.randomInt(
+                        difficulty.recoveryFireCooldownRange.0,
+                        difficulty.recoveryFireCooldownRange.1
+                    )
                     break
                 }
             }
@@ -279,7 +379,15 @@ public struct BotPilot: Sendable {
             )
 
         case .flight:
-            return decideFlightInput(me: me, orig: orig, state: state, teamPlay: teamPlay, tick: tick, brain: &brain)
+            return decideFlightInput(
+                me: me,
+                orig: orig,
+                state: state,
+                teamPlay: teamPlay,
+                difficulty: difficulty,
+                tick: tick,
+                brain: &brain
+            )
         }
     }
 
@@ -288,6 +396,7 @@ public struct BotPilot: Sendable {
         orig: FlightOriginalState,
         state: CombatState,
         teamPlay: Bool,
+        difficulty: BotDifficulty,
         tick: Int,
         brain: inout BotBrain
     ) -> CombatInput {
@@ -324,18 +433,36 @@ public struct BotPilot: Sendable {
             }
         }
 
-        let target = selectTarget(for: me, in: state, teamPlay: teamPlay, brain: &brain)
+        let planeTarget = selectTarget(for: me, in: state, teamPlay: teamPlay, brain: &brain)
+        let balloonTarget = selectBalloonTarget(for: me, in: state)
+        var hasAimTarget = false
         var targetDist: Double = .greatestFiniteMagnitude
         var aimErr: Double = .pi
         var targetIsAirborne = false
         var headOnClose = false
         var directTargetAngle = angle
 
-        if let target {
+        let preferBalloon: Bool = {
+            guard balloonTarget != nil else { return false }
+            guard let pt = planeTarget else { return true }
+            let pVec = computeWrappedVector(from: pos, to: pt.flight.position)
+            let bVec = computeWrappedVector(from: pos, to: balloonTarget!.position)
+            return hypot(bVec.dx, bVec.dy) < hypot(pVec.dx, pVec.dy) * 0.9
+        }()
+
+        if preferBalloon, let balloon = balloonTarget {
+            hasAimTarget = true
+            targetIsAirborne = true
+            let vec = computeWrappedVector(from: pos, to: balloon.position)
+            targetDist = hypot(vec.dx, vec.dy)
+            directTargetAngle = atan2(vec.dy, vec.dx)
+            aimErr = wrapAngle(directTargetAngle - angle)
+        } else if let target = planeTarget {
+            hasAimTarget = true
             targetIsAirborne = target.phase == .flying || target.phase == .recovery
             let vec = computeWrappedVector(from: pos, to: target.flight.position)
             targetDist = hypot(vec.dx, vec.dy)
-            let leadTime = min(0.35, targetDist / 980.0)
+            let leadTime = min(0.35, targetDist / 980.0) * difficulty.leadMultiplier
             let predicted = Vector2(
                 x: target.flight.position.x + target.flight.velocity.x * leadTime * 10.0,
                 y: target.flight.position.y + target.flight.velocity.y * leadTime * 10.0
@@ -347,6 +474,8 @@ public struct BotPilot: Sendable {
             let velDot = me.flight.velocity.x * target.flight.velocity.x + me.flight.velocity.y * target.flight.velocity.y
             headOnClose = targetIsAirborne && targetDist < 220 && velDot < 0
         }
+
+        let target = planeTarget
 
         if headOnClose {
             if case .evade = brain.maneuver {
@@ -439,10 +568,10 @@ public struct BotPilot: Sendable {
                 if brain.reactionCooldown > 0 {
                     desiredRawTurn = brain.heldTurn
                 } else {
-                    brain.reactionCooldown = brain.reactionTicks
+                    brain.reactionCooldown = brain.randomInt(difficulty.reactionRange.0, difficulty.reactionRange.1)
                     let desiredAngle: Double
-                    if target != nil {
-                        let slowDrift = sin(Double(tick) * 0.02 + brain.aimPhase) * 0.10
+                    if hasAimTarget {
+                        let slowDrift = sin(Double(tick) * 0.02 + brain.aimPhase) * difficulty.aimDriftAmplitude
                         desiredAngle = directTargetAngle + slowDrift
                     } else {
                         let dy = brain.preferredAltitude - pos.y
@@ -486,11 +615,11 @@ public struct BotPilot: Sendable {
         }
 
         let canEngage = inSafeFireState
-            && target != nil
+            && hasAimTarget
             && targetIsAirborne
-            && targetDist > 170
+            && targetDist > 130
             && targetDist < 740
-            && abs(aimErr) < 0.28
+            && abs(aimErr) < (difficulty == .ace ? 0.30 : 0.28)
             && !(teamPlay && isTeammateInCone(me: me, in: state, maxDist: targetDist, maxAngle: 0.24))
 
         var shouldFire = false
@@ -499,7 +628,7 @@ public struct BotPilot: Sendable {
                 shouldFire = true
                 brain.burstRemaining -= 1
                 if brain.burstRemaining == 0 {
-                    brain.fireCooldownTicks = brain.randomInt(22, 46)
+                    brain.fireCooldownTicks = brain.randomInt(difficulty.fireCooldownRange.0, difficulty.fireCooldownRange.1)
                 }
             } else {
                 brain.burstRemaining = 0
@@ -507,10 +636,10 @@ public struct BotPilot: Sendable {
             }
         } else if canEngage && brain.fireCooldownTicks == 0 {
             shouldFire = true
-            let burstLen = brain.randomInt(1, 2)
+            let burstLen = difficulty == .ace ? brain.randomInt(1, 3) : brain.randomInt(1, 2)
             brain.burstRemaining = burstLen - 1
             if brain.burstRemaining == 0 {
-                brain.fireCooldownTicks = brain.randomInt(22, 46)
+                brain.fireCooldownTicks = brain.randomInt(difficulty.fireCooldownRange.0, difficulty.fireCooldownRange.1)
             }
         }
 
@@ -742,6 +871,36 @@ public struct BotPilot: Sendable {
             }
         }
 
+        // Also avoid colliding with solid barrage balloons and armored Zeppelins.
+        for balloon in state.balloons where balloon.isAlive {
+            let rel = computeWrappedVector(from: myPos, to: balloon.position)
+            let curDist = hypot(rel.dx, rel.dy)
+            let relVx = balloon.velocity.x - myVel.x
+            let relVy = balloon.velocity.y - myVel.y
+            let relSpeedSq = relVx * relVx + relVy * relVy
+            let rawT = relSpeedSq > 1e-4 ? -((rel.dx * relVx + rel.dy * relVy) / relSpeedSq) : 0
+            let tCPA = max(0.0, min(24.0, rawT))
+            let cpaDist = hypot(rel.dx + relVx * tCPA, rel.dy + relVy * tCPA)
+
+            let immediateDanger = curDist < balloon.radius + 145
+            let futureDanger = tCPA > 0 && tCPA < 24 && cpaDist < balloon.radius + 95
+            guard immediateDanger || futureDanger else { continue }
+
+            let score = min(curDist, cpaDist)
+            guard score < closestThreatScore else { continue }
+            closestThreatScore = score
+
+            let climbAngle = facesRight ? 0.56 : (.pi - 0.56)
+            let diveAngle = facesRight ? -0.56 : -(.pi - 0.56)
+            if myPos.y < 320 {
+                bestAngle = climbAngle
+            } else if myPos.y > 760 {
+                bestAngle = diveAngle
+            } else {
+                bestAngle = rel.dy <= 0 ? climbAngle : diveAngle
+            }
+        }
+
         return bestAngle
     }
 
@@ -760,6 +919,7 @@ public struct BotPilot: Sendable {
         me: CombatPlaneState,
         state: CombatState,
         teamPlay: Bool,
+        difficulty: BotDifficulty,
         tick: Int,
         brain: inout BotBrain
     ) -> CombatInput {
@@ -770,7 +930,7 @@ public struct BotPilot: Sendable {
             brain.reactionCooldown -= 1
             return CombatInput(flight: FlightInput(turn: brain.heldTurn, thrusting: true))
         }
-        brain.reactionCooldown = brain.reactionTicks
+        brain.reactionCooldown = brain.randomInt(difficulty.reactionRange.0, difficulty.reactionRange.1)
         let vec = computeWrappedVector(from: me.flight.position, to: target.flight.position)
         let dist = hypot(vec.dx, vec.dy)
         let desiredAngle = atan2(vec.dy, vec.dx)
@@ -842,11 +1002,26 @@ public struct BotPilot: Sendable {
         return false
     }
 
+    private func selectBalloonTarget(
+        for me: CombatPlaneState,
+        in state: CombatState
+    ) -> CombatBalloon? {
+        let alive = state.balloons.filter(\.isAlive)
+        guard !alive.isEmpty else { return nil }
+        return alive.min { lhs, rhs in
+            let lv = computeWrappedVector(from: me.flight.position, to: lhs.position)
+            let rv = computeWrappedVector(from: me.flight.position, to: rhs.position)
+            let lScore = hypot(lv.dx, lv.dy) * (lhs.isZeppelin ? 0.72 : 1.0)
+            let rScore = hypot(rv.dx, rv.dy) * (rhs.isZeppelin ? 0.72 : 1.0)
+            return lScore < rScore
+        }
+    }
+
     private func isNearGroundOrHangar(pos: Vector2, angle: Double) -> Bool {
         if pos.y < 170 { return true }
         if pos.y < 260 && sin(angle) < 0.2 { return true }
         if pos.y < 330 && sin(angle) < -0.15 { return true }
-        if pos.y < 265 && sin(angle) < 0.25 {
+        if pos.y < 290 && sin(angle) < 0.25 {
             let nearHangar = Self.hangarBands.contains { band in
                 pos.x >= band.minX - 150 && pos.x <= band.maxX + 150
             }

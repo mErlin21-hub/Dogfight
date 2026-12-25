@@ -219,3 +219,133 @@ enum VectorPlaneRenderer {
         }
     }
 }
+
+/// Crisp vector renderer for WWI barrage balloons and armored Zeppelins.
+enum VectorBalloonRenderer {
+    static func draw(
+        in context: GraphicsContext,
+        balloon: CombatBalloon,
+        at point: CGPoint,
+        scale: CGFloat,
+        pulsePhase: Double
+    ) {
+        let outline = Color(red: 0.08, green: 0.09, blue: 0.12)
+        let dir: CGFloat = balloon.velocity.x >= 0 ? 1 : -1
+        let sway = CGFloat(sin(pulsePhase * 2.2 + Double(balloon.id)) * 0.04)
+
+        var ctx = context
+        ctx.concatenate(
+            CGAffineTransform(translationX: point.x, y: point.y)
+                .rotated(by: sway)
+                .scaledBy(x: scale * dir, y: scale)
+        )
+
+        if balloon.isZeppelin {
+            // Rigid metallic Zeppelin airship
+            let hullRect = CGRect(x: -54, y: -19, width: 108, height: 38)
+            let hull = Path(ellipseIn: hullRect)
+            ctx.fill(hull, with: .color(Color(red: 0.74, green: 0.78, blue: 0.84)))
+
+            // Highlight top band & darker underside
+            let sheen = Path(ellipseIn: CGRect(x: -46, y: -15, width: 92, height: 14))
+            ctx.fill(sheen, with: .color(Color(red: 0.92, green: 0.95, blue: 0.98).opacity(0.65)))
+            let shade = Path(ellipseIn: CGRect(x: -46, y: 5, width: 92, height: 11))
+            ctx.fill(shade, with: .color(Color(red: 0.42, green: 0.46, blue: 0.54).opacity(0.6)))
+
+            // Ribbed panel seams
+            for rx in [CGFloat(-28), -10, 8, 26] {
+                var rib = Path()
+                rib.move(to: CGPoint(x: rx, y: -17))
+                rib.addQuadCurve(to: CGPoint(x: rx, y: 17), control: CGPoint(x: rx + 4, y: 0))
+                ctx.stroke(rib, with: .color(outline.opacity(0.35)), lineWidth: 1.1)
+            }
+
+            // Red armored nose stripe & tail fins
+            let stripe = Path(CGRect(x: 24, y: -14, width: 9, height: 28))
+            ctx.fill(stripe, with: .color(Color(red: 0.84, green: 0.22, blue: 0.18).opacity(0.9)))
+
+            var topFin = Path()
+            topFin.move(to: CGPoint(x: -36, y: -14))
+            topFin.addLine(to: CGPoint(x: -54, y: -27))
+            topFin.addLine(to: CGPoint(x: -52, y: -8))
+            topFin.closeSubpath()
+            ctx.fill(topFin, with: .color(Color(red: 0.58, green: 0.62, blue: 0.70)))
+            ctx.stroke(topFin, with: .color(outline), lineWidth: 1.2)
+
+            var bottomFin = Path()
+            bottomFin.move(to: CGPoint(x: -36, y: 14))
+            bottomFin.addLine(to: CGPoint(x: -54, y: 26))
+            bottomFin.addLine(to: CGPoint(x: -52, y: 8))
+            bottomFin.closeSubpath()
+            ctx.fill(bottomFin, with: .color(Color(red: 0.50, green: 0.54, blue: 0.62)))
+            ctx.stroke(bottomFin, with: .color(outline), lineWidth: 1.2)
+
+            ctx.stroke(hull, with: .color(outline), lineWidth: 1.6)
+
+            // Underside gondola cabin
+            let gondola = Path(roundedRect: CGRect(x: -14, y: 19, width: 28, height: 9), cornerRadius: 3)
+            ctx.fill(gondola, with: .color(Color(red: 0.28, green: 0.30, blue: 0.36)))
+            ctx.stroke(gondola, with: .color(outline), lineWidth: 1.1)
+            for wx in [CGFloat(-8), -1, 6] {
+                ctx.fill(Path(CGRect(x: wx, y: 22, width: 3.5, height: 3)), with: .color(Color(red: 1.0, green: 0.88, blue: 0.45)))
+            }
+
+            // HP pips when damaged
+            if balloon.hp < balloon.maxHP {
+                let totalW = CGFloat(balloon.maxHP) * 10.0 - 3.0
+                let startX = -totalW * 0.5
+                for i in 0..<balloon.maxHP {
+                    let pip = Path(CGRect(x: startX + CGFloat(i) * 10.0, y: 33, width: 7, height: 4))
+                    let fill: Color = i < balloon.hp ? Color(red: 0.98, green: 0.82, blue: 0.16) : Color.black.opacity(0.45)
+                    ctx.fill(pip, with: .color(fill))
+                    ctx.stroke(pip, with: .color(outline), lineWidth: 0.7)
+                }
+            }
+        } else {
+            // Striped red/cream observation barrage balloon + basket
+            let bulb = Path(ellipseIn: CGRect(x: -26, y: -16, width: 52, height: 32))
+            ctx.fill(bulb, with: .color(Color(red: 0.88, green: 0.24, blue: 0.18)))
+
+            let creamBand = Path(CGRect(x: -8, y: -15.5, width: 16, height: 31))
+            var clipped = ctx
+            clipped.clip(to: bulb)
+            clipped.fill(creamBand, with: .color(Color(red: 0.98, green: 0.92, blue: 0.76)))
+
+            let highlight = Path(ellipseIn: CGRect(x: -18, y: -12, width: 36, height: 9))
+            clipped.fill(highlight, with: .color(Color.white.opacity(0.32)))
+
+            // Stabilizer tail fins
+            var topFin = Path()
+            topFin.move(to: CGPoint(x: -18, y: -12))
+            topFin.addLine(to: CGPoint(x: -31, y: -21))
+            topFin.addLine(to: CGPoint(x: -28, y: -6))
+            topFin.closeSubpath()
+            ctx.fill(topFin, with: .color(Color(red: 0.72, green: 0.18, blue: 0.14)))
+            ctx.stroke(topFin, with: .color(outline), lineWidth: 1.1)
+
+            var bottomFin = Path()
+            bottomFin.move(to: CGPoint(x: -18, y: 12))
+            bottomFin.addLine(to: CGPoint(x: -31, y: 20))
+            bottomFin.addLine(to: CGPoint(x: -28, y: 6))
+            bottomFin.closeSubpath()
+            ctx.fill(bottomFin, with: .color(Color(red: 0.72, green: 0.18, blue: 0.14)))
+            ctx.stroke(bottomFin, with: .color(outline), lineWidth: 1.1)
+
+            ctx.stroke(bulb, with: .color(outline), lineWidth: 1.5)
+
+            // Tether lines + woven basket
+            var leftLine = Path()
+            leftLine.move(to: CGPoint(x: -7, y: 14))
+            leftLine.addLine(to: CGPoint(x: -4, y: 25))
+            var rightLine = Path()
+            rightLine.move(to: CGPoint(x: 7, y: 14))
+            rightLine.addLine(to: CGPoint(x: 4, y: 25))
+            ctx.stroke(leftLine, with: .color(outline.opacity(0.8)), lineWidth: 1.0)
+            ctx.stroke(rightLine, with: .color(outline.opacity(0.8)), lineWidth: 1.0)
+
+            let basket = Path(roundedRect: CGRect(x: -6, y: 24, width: 12, height: 8), cornerRadius: 1.5)
+            ctx.fill(basket, with: .color(Color(red: 0.60, green: 0.40, blue: 0.20)))
+            ctx.stroke(basket, with: .color(outline), lineWidth: 1.0)
+        }
+    }
+}
