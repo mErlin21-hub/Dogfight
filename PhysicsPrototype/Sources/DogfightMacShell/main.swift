@@ -13,22 +13,6 @@ private let shellResourceBundle: Bundle? = {
     return candidates.compactMap { $0 }.lazy.compactMap(Bundle.init(url:)).first
 }()
 
-private func hasTransparentSpriteBackground(_ image: NSImage) -> Bool {
-    guard let data = image.tiffRepresentation,
-          let bitmap = NSBitmapImageRep(data: data),
-          bitmap.hasAlpha else { return false }
-
-    let corners = [
-        (0, 0),
-        (bitmap.pixelsWide - 1, 0),
-        (0, bitmap.pixelsHigh - 1),
-        (bitmap.pixelsWide - 1, bitmap.pixelsHigh - 1)
-    ]
-    return corners.allSatisfy { x, y in
-        (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 1) < 0.05
-    }
-}
-
 private enum DogfightKeyCode: UInt16 {
     case a = 0
     case b = 11
@@ -76,6 +60,7 @@ private struct PlayerBindings {
 private enum ControlAssignment: Hashable {
     case keyboard(Int)
     case controller(GCController)
+    case bot
     case outToLunch
 
     var label: String {
@@ -86,12 +71,32 @@ private enum ControlAssignment: Hashable {
         case .keyboard(3): return "KEYS F / H / T"
         case .keyboard(let index): return "KEYBOARD \(index + 1)"
         case .controller: return "CONTROLLER"
+        case .bot: return "AI BOT"
         case .outToLunch: return "OUT TO LUNCH"
         }
     }
 
     var isActive: Bool {
         self != .outToLunch
+    }
+
+    var preferenceCode: String? {
+        switch self {
+        case .keyboard(let index): return "kb\(index)"
+        case .bot: return "bot"
+        case .outToLunch: return "out"
+        case .controller: return nil
+        }
+    }
+
+    static func fromPreferenceCode(_ code: String?) -> ControlAssignment? {
+        guard let code else { return nil }
+        if code == "bot" { return .bot }
+        if code == "out" { return .outToLunch }
+        if code.hasPrefix("kb"), let idx = Int(code.dropFirst(2)), (0..<4).contains(idx) {
+            return .keyboard(idx)
+        }
+        return nil
     }
 }
 
@@ -244,6 +249,7 @@ final class DogfightShellViewModel: ObservableObject {
     @Published var selectedVictoryMode: MatchConfig.VictoryMode = .livesElimination
     @Published var selectedSkyTheme: SkyTheme = .classicCobalt
     @Published var selectedArenaTwist: ArenaTwist = .standard
+    @Published var teamPlayEnabled: Bool = false
     @Published var sessionWins: [Int: Int] = [:]
     @Published var matchAwards: [MatchAward] = []
     @Published var connectedControllerCount: Int = GCController.controllers().count
@@ -269,29 +275,54 @@ final class DogfightShellViewModel: ObservableObject {
     private var isPaused: Bool
     private var matchStats: [Int: MatchPlayerStats] = [:]
     private var controllerObservers: [NSObjectProtocol] = []
+    private var botPilot = BotPilot(seed: UInt64.random(in: 1...UInt64.max))
+    private var simTickCount: Int = 0
     private let soundPlayer: CleanRoomSoundPlayer
-    let planeSprites: [Int: NSImage]
 
     init() {
+        let prefs = ShellPreferences.load()
+        selectedVictoryMode = prefs.victoryMode
+        selectedSkyTheme = prefs.skyTheme
+        selectedArenaTwist = prefs.arenaTwist
+        teamPlayEnabled = prefs.teamPlay
+        isMuted = prefs.isMuted
+
         matchModel = MatchModel()
         matchModel.combatModel.flightModel.config.gravity = 180
         matchModel.combatModel.config.bulletSpeed = 500
         matchModel.combatModel.config.fireCooldown = 0.1
         matchModel.combatModel.config.respawnDelayLower = 0.7
         matchModel.combatModel.config.respawnDelayUpper = 0.7
-        matchModel.config.victoryMode = .livesElimination
+        matchModel.config.victoryMode = prefs.victoryMode
+        matchModel.config.teamPlay = prefs.teamPlay
         matchModel.config.minPlayersToStart = 2
         matchModel.config.timeLimit = 180
 
         GCController.shouldMonitorBackgroundEvents = true
         GCController.startWirelessControllerDiscovery()
 
-        let initialAssignments: [Int: ControlAssignment] = [
+        var initialAssignments: [Int: ControlAssignment] = [
             0: .keyboard(0),
             1: .keyboard(1),
             2: .outToLunch,
             3: .outToLunch
         ]
+        for playerID in 0..<4 {
+            if let restored = ControlAssignment.fromPreferenceCode(prefs.seatKinds[playerID]) {
+                initialAssignments[playerID] = restored
+            }
+        }
+        // Prevent duplicate keyboard bindings if stored defaults collided.
+        var usedKeyboards: Set<Int> = []
+        for playerID in 0..<4 {
+            if case .keyboard(let kb) = initialAssignments[playerID] {
+                if usedKeyboards.contains(kb) {
+                    initialAssignments[playerID] = .outToLunch
+                } else {
+                    usedKeyboards.insert(kb)
+                }
+            }
+        }
 
         let seats = [
             MatchSeat(playerID: 0, displayName: "Blue", isActive: initialAssignments[0]?.isActive ?? false, isReady: false),
@@ -325,15 +356,7 @@ final class DogfightShellViewModel: ObservableObject {
         lastTickTime = nil
         isPaused = false
         soundPlayer = CleanRoomSoundPlayer(bundle: shellResourceBundle)
-        var sprites: [Int: NSImage] = [:]
-        for playerID in 0..<4 {
-            let url = shellResourceBundle?.url(forResource: "plane_\(playerID)", withExtension: "png")
-                ?? shellResourceBundle?.url(forResource: "plane_\(playerID)", withExtension: "png", subdirectory: "Sprites")
-            if let url, let image = NSImage(contentsOf: url), hasTransparentSpriteBackground(image) {
-                sprites[playerID] = image
-            }
-        }
-        planeSprites = sprites
+        soundPlayer.setMuted(isMuted)
         observeControllers()
     }
 
@@ -527,7 +550,25 @@ final class DogfightShellViewModel: ObservableObject {
         }
     }
 
+    private func savePreferences() {
+        var seatKinds: [Int: String] = [:]
+        for playerID in 0..<4 {
+            if let code = controlAssignments[playerID]?.preferenceCode {
+                seatKinds[playerID] = code
+            }
+        }
+        ShellPreferences(
+            victoryMode: selectedVictoryMode,
+            skyTheme: selectedSkyTheme,
+            arenaTwist: selectedArenaTwist,
+            teamPlay: teamPlayEnabled,
+            isMuted: isMuted,
+            seatKinds: seatKinds
+        ).save()
+    }
+
     private func stepSimulation(deltaTime: Double) {
+        simTickCount += 1
         var inputs: [Int: CombatInput] = [:]
         for playerID in matchState.combat.planes.map({ $0.playerID }) {
             inputs[playerID] = keyboardInput(for: playerID)
@@ -614,7 +655,11 @@ final class DogfightShellViewModel: ObservableObject {
         }
 
         if result.finished {
-            if let winner = result.state.winnerPlayerID {
+            if let winTeam = result.state.winnerTeamID {
+                for seat in result.state.seats where seat.isActive && MatchModel.teamID(for: seat.playerID) == winTeam {
+                    sessionWins[seat.playerID, default: 0] += 1
+                }
+            } else if let winner = result.state.winnerPlayerID {
                 sessionWins[winner, default: 0] += 1
             }
             matchAwards = MatchModel.computeAwards(stats: matchStats, activePlayerIDs: activeIDs)
@@ -694,6 +739,7 @@ final class DogfightShellViewModel: ObservableObject {
     func toggleMute() {
         isMuted.toggle()
         soundPlayer.setMuted(isMuted)
+        savePreferences()
     }
 
     func keyDown(with event: NSEvent) {
@@ -735,6 +781,13 @@ final class DogfightShellViewModel: ObservableObject {
             return input(using: bindings)
         case .controller(let controller):
             return controllerInput(controller)
+        case .bot:
+            return botPilot.decideInput(
+                for: playerID,
+                state: matchState.combat,
+                teamPlay: teamPlayEnabled,
+                tick: simTickCount
+            )
         case .outToLunch:
             return CombatInput()
         }
@@ -800,6 +853,7 @@ final class DogfightShellViewModel: ObservableObject {
                  DogfightKeyCode.two.rawValue,
                  DogfightKeyCode.three.rawValue,
                  DogfightKeyCode.four.rawValue,
+                 DogfightKeyCode.t.rawValue,
                  DogfightKeyCode.space.rawValue,
                  DogfightKeyCode.returnKey.rawValue:
                 return true
@@ -838,6 +892,9 @@ final class DogfightShellViewModel: ObservableObject {
                 return true
             case DogfightKeyCode.four.rawValue:
                 cycleSeatAssignment(3)
+                return true
+            case DogfightKeyCode.t.rawValue:
+                toggleTeamPlay()
                 return true
             case DogfightKeyCode.space.rawValue,
                  DogfightKeyCode.returnKey.rawValue:
@@ -883,18 +940,40 @@ final class DogfightShellViewModel: ObservableObject {
         let current = controlAssignments[playerID] ?? .outToLunch
         let allAssignments = (0..<4).map(ControlAssignment.keyboard)
             + GCController.controllers().map(ControlAssignment.controller)
-            + [.outToLunch]
-        let occupiedAssignments = Set(controlAssignments.compactMap { assignedPlayerID, assignment in
-            assignedPlayerID != playerID && assignment.isActive ? assignment : nil
+            + [.bot, .outToLunch]
+        let occupiedAssignments = Set<ControlAssignment>(controlAssignments.compactMap { assignedPlayerID, assignment in
+            guard assignedPlayerID != playerID, assignment.isActive, assignment != .bot else { return nil }
+            return assignment
         })
         let availableAssignments = allAssignments.filter {
-            $0 == current || !$0.isActive || !occupiedAssignments.contains($0)
+            $0 == current || $0 == .bot || !$0.isActive || !occupiedAssignments.contains($0)
         }
         let currentIndex = availableAssignments.firstIndex(of: current) ?? -1
         let next = availableAssignments[(currentIndex + 1) % availableAssignments.count]
         controlAssignments[playerID] = next
         matchState.seats[index].isActive = next.isActive
         matchState.seats[index].isReady = false
+        savePreferences()
+    }
+
+    func toggleTeamPlay() {
+        guard matchState.phase == .waiting else { return }
+        teamPlayEnabled.toggle()
+        savePreferences()
+    }
+
+    func isBotSeat(_ playerID: Int) -> Bool {
+        controlAssignments[playerID] == .bot
+    }
+
+    func canStartMatch() -> Bool {
+        let active = matchState.seats.filter(\.isActive)
+        if teamPlayEnabled {
+            let hasTeam0 = active.contains { MatchModel.teamID(for: $0.playerID) == 0 }
+            let hasTeam1 = active.contains { MatchModel.teamID(for: $0.playerID) == 1 }
+            return hasTeam0 && hasTeam1
+        }
+        return active.count >= 2
     }
 
     func cycleVictoryMode() {
@@ -907,12 +986,14 @@ final class DogfightShellViewModel: ObservableObject {
         case .timeLimit:
             selectedVictoryMode = .livesElimination
         }
+        savePreferences()
     }
 
     func cycleSkyTheme() {
         let all = SkyTheme.allCases
         guard let idx = all.firstIndex(of: selectedSkyTheme) else { return }
         selectedSkyTheme = all[(idx + 1) % all.count]
+        savePreferences()
     }
 
     func cycleArenaTwist() {
@@ -920,6 +1001,7 @@ final class DogfightShellViewModel: ObservableObject {
         let all = ArenaTwist.allCases
         guard let idx = all.firstIndex(of: selectedArenaTwist) else { return }
         selectedArenaTwist = all[(idx + 1) % all.count]
+        savePreferences()
     }
 
     func victoryModeLabel() -> String {
@@ -941,6 +1023,7 @@ final class DogfightShellViewModel: ObservableObject {
         model.combatModel.config.respawnDelayLower = 0.7
         model.combatModel.config.respawnDelayUpper = 0.7
         model.config.victoryMode = selectedVictoryMode
+        model.config.teamPlay = teamPlayEnabled
         model.config.minPlayersToStart = 2
         model.config.timeLimit = 180
         return model
@@ -972,16 +1055,20 @@ final class DogfightShellViewModel: ObservableObject {
     }
 
     func readyActiveSeats() {
-        guard matchState.phase == .waiting else { return }
+        guard matchState.phase == .waiting, canStartMatch() else { return }
         matchStats.removeAll()
         matchAwards.removeAll()
         effects.reset()
+        botPilot.reset(seed: UInt64.random(in: 1...UInt64.max))
+        simTickCount = 0
         matchModel.config.victoryMode = selectedVictoryMode
+        matchModel.config.teamPlay = teamPlayEnabled
         matchModel.config.killLimit = 10
         matchModel.config.timeLimit = 180
         matchModel.combatModel.config.startingLives = selectedArenaTwist == .suddenDeath ? 1 : 10
         matchModel.combatModel.config.crosswindFixedPerTick = 0
         matchModel.combatModel.config.isDynamicWindEnabled = selectedArenaTwist == .dynamicWind
+        matchModel.combatModel.config.teamPlay = teamPlayEnabled
         matchState.timeRemaining = matchModel.config.timeLimit
         for index in matchState.seats.indices {
             matchState.seats[index].isReady = matchState.seats[index].isActive
@@ -995,6 +1082,8 @@ final class DogfightShellViewModel: ObservableObject {
         effects.reset()
         matchStats.removeAll()
         matchAwards.removeAll()
+        botPilot.reset(seed: UInt64.random(in: 1...UInt64.max))
+        simTickCount = 0
         matchModel = makeFreshMatchModel()
         matchState = makeInitialMatchState(assignments: controlAssignments, timeLimit: matchModel.config.timeLimit)
         showingTitleScreen = false
@@ -1015,7 +1104,7 @@ final class DogfightShellViewModel: ObservableObject {
     }
 
     func bindingsSummary() -> String {
-        "1-4 seats   M mode   N twist   V sky   Space start   P pause   Esc menu"
+        "1-4 seats   M mode   N rules   T teams   V sky   Space start   P pause   Esc menu"
     }
 
     func assignmentLabel(for playerID: Int) -> String {
@@ -1152,7 +1241,9 @@ struct DogfightShellView: View {
                 label = "Running"
             }
         case .finished:
-            if let winner = state.winnerPlayerID {
+            if let winTeam = state.winnerTeamID {
+                label = "Winner: Team \(winTeam + 1)"
+            } else if let winner = state.winnerPlayerID {
                 label = "Winner: P\(winner + 1)"
             } else {
                 label = "Draw"
@@ -1200,6 +1291,18 @@ struct DogfightShellView: View {
                         Rectangle()
                             .fill(playerColor(for: seat.playerID).opacity(seat.isActive ? 0.95 : 0.22))
                             .frame(width: 44, height: 3)
+                        if seat.isActive && (viewModel.isBotSeat(seat.playerID) || viewModel.teamPlayEnabled) {
+                            let tag: String = {
+                                let parts = [
+                                    viewModel.teamPlayEnabled ? "T\(MatchModel.teamID(for: seat.playerID) + 1)" : nil,
+                                    viewModel.isBotSeat(seat.playerID) ? "BOT" : nil
+                                ].compactMap { $0 }
+                                return parts.joined(separator: "·")
+                            }()
+                            Text(tag)
+                                .font(.system(size: 9, weight: .black, design: .monospaced))
+                                .foregroundStyle(.white.opacity(0.75))
+                        }
                     }
                     .position(x: width * fraction, y: 24)
                 }
@@ -1226,11 +1329,16 @@ struct DogfightShellView: View {
 
     private var gameOverOverlay: some View {
         let winner = viewModel.matchState.winnerPlayerID
+        let winnerTeam = viewModel.matchState.winnerTeamID
         return VStack(spacing: 12) {
             Text("GAME OVER")
                 .font(.system(size: 46, weight: .black, design: .monospaced))
                 .foregroundStyle(.yellow)
-            if let winner {
+            if let winnerTeam {
+                Text("TEAM \(MatchModel.teamLabel(for: winnerTeam)) WINS")
+                    .font(.system(size: 24, weight: .black, design: .monospaced))
+                    .foregroundStyle(winnerTeam == 0 ? Color(red: 0.56, green: 0.96, blue: 1.0) : Color(red: 1.0, green: 0.56, blue: 0.14))
+            } else if let winner {
                 Text("PLAYER \(winner + 1) IS THE WINNER")
                     .font(.system(size: 26, weight: .black, design: .monospaced))
                     .foregroundStyle(playerColor(for: winner))
@@ -1280,7 +1388,8 @@ struct DogfightShellView: View {
 
     private var setupPanel: some View {
         let ctrlCount = viewModel.connectedControllerCount
-        let canStart = viewModel.seatSummary().filter(\.isActive).count >= 2
+        let canStart = viewModel.canStartMatch()
+        let disabledPrompt = viewModel.teamPlayEnabled ? "NEED PILOTS ON BOTH TEAMS" : "ACTIVATE AT LEAST 2 PILOTS"
         return VStack(alignment: .leading, spacing: 11) {
             HStack {
                 Text("PILOT ASSIGNMENT")
@@ -1294,6 +1403,7 @@ struct DogfightShellView: View {
 
             VStack(alignment: .leading, spacing: 7) {
                 ForEach(viewModel.seatSummary(), id: \.playerID) { seat in
+                    let teamID = MatchModel.teamID(for: seat.playerID)
                     Button {
                         viewModel.cycleSeatAssignment(seat.playerID)
                     } label: {
@@ -1305,6 +1415,15 @@ struct DogfightShellView: View {
                             Text("P\(seat.playerID + 1)")
                                 .font(.system(size: 15, weight: .black, design: .monospaced))
                                 .foregroundStyle(playerColor(for: seat.playerID))
+                            if viewModel.teamPlayEnabled {
+                                Text("[T\(teamID + 1)]")
+                                    .font(.system(size: 11, weight: .black, design: .monospaced))
+                                    .foregroundStyle(.black)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(teamID == 0 ? Color(red: 0.56, green: 0.96, blue: 1.0) : Color(red: 1.0, green: 0.42, blue: 0.28))
+                                    .cornerRadius(3)
+                            }
                             Text(viewModel.assignmentLabel(for: seat.playerID))
                                 .font(.system(size: 15, weight: .semibold, design: .monospaced))
                                 .foregroundStyle(seat.isActive ? .white : .white.opacity(0.45))
@@ -1361,6 +1480,24 @@ struct DogfightShellView: View {
                 .buttonStyle(.plain)
 
                 Button {
+                    viewModel.toggleTeamPlay()
+                } label: {
+                    HStack(spacing: 10) {
+                        keycap("T")
+                        Text("TEAMS")
+                            .font(.system(size: 13, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.65))
+                            .frame(width: 56, alignment: .leading)
+                        Text(viewModel.teamPlayEnabled ? "2V2 (BLU+GRN vs ORG+PRP)" : "FREE FOR ALL")
+                            .font(.system(size: 15, weight: .bold, design: .monospaced))
+                            .foregroundStyle(viewModel.teamPlayEnabled ? Color(red: 0.56, green: 0.96, blue: 1.0) : .white)
+                        Spacer()
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                Button {
                     viewModel.cycleSkyTheme()
                 } label: {
                     HStack(spacing: 10) {
@@ -1386,7 +1523,7 @@ struct DogfightShellView: View {
             } label: {
                 HStack {
                     Spacer()
-                    Text(canStart ? "START MATCH   [SPACE]" : "ACTIVATE AT LEAST 2 PILOTS")
+                    Text(canStart ? "START MATCH   [SPACE]" : disabledPrompt)
                         .font(.system(size: 18, weight: .black, design: .monospaced))
                         .foregroundStyle(canStart ? .black : .white.opacity(0.5))
                     Spacer()
@@ -1398,7 +1535,7 @@ struct DogfightShellView: View {
             .buttonStyle(.plain)
             .disabled(!canStart)
         }
-        .frame(width: 470)
+        .frame(width: 490)
         .padding(20)
         .background(Color.black.opacity(0.84))
         .foregroundStyle(.white)
@@ -1463,11 +1600,8 @@ struct DogfightShellView: View {
                     at: point,
                     angle: plane.flight.angle,
                     playerID: plane.playerID,
-                    color: playerColor(for: plane.playerID),
-                    sprite: viewModel.planeSprites[plane.playerID],
                     spriteSize: CGSize(width: spriteW, height: spriteH),
-                    engineRunning: plane.originalFlight?.mode == .runway || plane.originalFlight?.mode == .flight,
-                    airborne: plane.phase == .flying || plane.phase == .recovery
+                    engineRunning: plane.originalFlight?.mode == .runway || plane.originalFlight?.mode == .flight
                 )
             } else if plane.originalFlight?.mode == .exploding {
                 drawExplosion(
@@ -1540,94 +1674,19 @@ struct DogfightShellView: View {
         at point: CGPoint,
         angle: Double,
         playerID: Int,
-        color: Color,
-        sprite: NSImage?,
         spriteSize: CGSize,
-        engineRunning: Bool,
-        airborne: Bool
+        engineRunning: Bool
     ) {
-        if let sprite {
-            let resolved = context.resolve(Image(nsImage: sprite))
-            var spriteContext = context
-            let facesRight = cos(angle) >= 0
-            let uprightAngle = sideViewAngle(angle)
-            spriteContext.concatenate(
-                CGAffineTransform(translationX: point.x, y: point.y)
-                    .rotated(by: CGFloat(-uprightAngle))
-                    .scaledBy(x: facesRight ? -1 : 1, y: 1)
-            )
-            spriteContext.draw(
-                resolved,
-                in: CGRect(
-                    x: -spriteSize.width * 0.5,
-                    y: -spriteSize.height * 0.5,
-                    width: spriteSize.width,
-                    height: spriteSize.height
-                )
-            )
-            // Nose propeller tell: spinning blur when running, still blade when stalled/prelaunch.
-            let propX = -spriteSize.width * 0.43
-            if engineRunning {
-                let spin = CGFloat(0.65 + abs(sin(viewModel.pulsePhase * 42.0 + Double(playerID))) * 0.35)
-                let propH = spriteSize.height * 0.38 * spin
-                let prop = Path(CGRect(x: propX - 1.5, y: -propH * 0.5, width: 3, height: propH))
-                spriteContext.fill(prop, with: .color(Color.white.opacity(0.65)))
-            } else {
-                let blade = Path(CGRect(x: propX - 1, y: -spriteSize.height * 0.16, width: 2, height: spriteSize.height * 0.32))
-                spriteContext.fill(blade, with: .color(Color.black.opacity(0.85)))
-            }
-            return
-        }
-
-        let facesRight = cos(angle) >= 0
-        let uprightAngle = sideViewAngle(angle)
-        let transform = CGAffineTransform(translationX: point.x, y: point.y)
-            .rotated(by: CGFloat(-uprightAngle))
-            .scaledBy(x: facesRight ? 1.8 : -1.8, y: 1.8)
-
-        var fuselage = Path()
-        fuselage.move(to: CGPoint(x: 14, y: 0))
-        fuselage.addLine(to: CGPoint(x: -10, y: -3))
-        fuselage.addLine(to: CGPoint(x: -14, y: 0))
-        fuselage.addLine(to: CGPoint(x: -10, y: 3))
-        fuselage.closeSubpath()
-
-        var upperWing = Path(CGRect(x: -7, y: -8, width: 16, height: 3))
-        var lowerWing = Path(CGRect(x: -8, y: 5, width: 17, height: 3))
-        var tail = Path()
-        tail.move(to: CGPoint(x: -12, y: 0))
-        tail.addLine(to: CGPoint(x: -18, y: -5))
-        tail.addLine(to: CGPoint(x: -16, y: 0))
-        tail.addLine(to: CGPoint(x: -18, y: 5))
-        tail.closeSubpath()
-
-        let struts: [CGFloat] = [-3, 5]
-        for x in struts {
-            var strut = Path()
-            strut.move(to: CGPoint(x: x, y: -5))
-            strut.addLine(to: CGPoint(x: x - 2, y: 6))
-            context.stroke(strut.applying(transform), with: .color(.white), lineWidth: 1)
-        }
-
-        upperWing = upperWing.applying(transform)
-        lowerWing = lowerWing.applying(transform)
-        context.fill(upperWing, with: .color(color))
-        context.fill(lowerWing, with: .color(color))
-        context.fill(tail.applying(transform), with: .color(color))
-        context.fill(fuselage.applying(transform), with: .color(color))
-        context.stroke(fuselage.applying(transform), with: .color(.white), lineWidth: 1)
-
-        let cockpit = Path(CGRect(x: 1, y: -3, width: 3, height: 3)).applying(transform)
-        context.fill(cockpit, with: .color(.white))
-        let propeller = Path(CGRect(x: 14, y: -5, width: 1, height: 10)).applying(transform)
-        context.fill(propeller, with: .color(.white.opacity(0.85)))
-    }
-
-    private func sideViewAngle(_ angle: Double) -> Double {
-        if cos(angle) >= 0 {
-            return angle
-        }
-        return angle >= 0 ? angle - .pi : angle + .pi
+        VectorPlaneRenderer.draw(
+            in: context,
+            at: point,
+            angle: angle,
+            playerID: playerID,
+            size: spriteSize,
+            engineRunning: engineRunning,
+            teamPlay: viewModel.teamPlayEnabled,
+            pulsePhase: viewModel.pulsePhase
+        )
     }
 
     private func drawExplosion(in context: GraphicsContext, at point: CGPoint, counter: Int, heading: UInt8, color: Color) {

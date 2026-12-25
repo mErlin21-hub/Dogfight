@@ -31,20 +31,21 @@ From the repository root:
 
 ```sh
 tools/build_macos_app.sh
-open "$HOME/Applications/Dogfight Arena 0.4.0.app"
+open "/Applications/Dogfight Arena.app"
 ```
 
-The builder creates a release-mode, ad-hoc signed app in `~/Applications` and a portable ZIP in the repository's `dist/` directory, both named with the current repository version. It refuses to replace either artifact. Set `DOGFIGHT_APP_DIR` to choose another non-iCloud app location. The ZIP remains stable inside an iCloud-backed workspace, where Finder metadata can invalidate a bare signed app.
+The builder creates a single release-mode, ad-hoc signed `/Applications/Dogfight Arena.app` (with a clean-room icon) and a portable versioned ZIP in the repository's `dist/` directory. It replaces the previous `/Applications/Dogfight Arena.app` in place so only one clean app stays installed. Set `DOGFIGHT_APP_DIR` to choose another non-iCloud app location. The ZIP remains stable inside an iCloud-backed workspace, where Finder metadata can invalidate a bare signed app.
 
-The Mac shell deliberately uses a small, banded Amiga-inspired palette, detailed clean-room replacement aircraft, sparse game chrome, and generated mono 8-bit effects. Public v1.2B screenshots and recovered sample metadata are measurement references only; no original pixels or sample bytes ship in the package.
+The Mac shell deliberately uses a small, banded Amiga-inspired palette, crisp resolution-independent vector WWI biplanes, sparse game chrome, and generated mono 8-bit effects. Public v1.2B screenshots and recovered sample metadata are measurement references only; no original pixels or sample bytes ship in the package.
 Successful stall recovery plays a short clean-room engine-catch cue as the plane returns to normal flight.
 
 ## Controls
 
 - Press Space or Return (or controller A) on the credited title screen to open pilot assignment.
 - Connect macOS-compatible game controllers anytime — live hot-plug is supported; press `A` on an unassigned controller to join the next open seat.
-- `1`-`4` (or click a seat row, or `F1`-`F4`) cycle each seat through the four 3-key keyboard layouts, connected controllers, and `OUT TO LUNCH`.
-- `M` cycles Mode (`10 LIVES`, `10 KILLS`, `3 MIN TIME`), `N` cycles Rules (`STANDARD`, `SUDDEN DEATH`, `DYNAMIC WIND`), `V` cycles Sky Theme.
+- `1`-`4` (or click a seat row, or `F1`-`F4`) cycle each seat through the four 3-key keyboard layouts, connected controllers, `AI BOT`, and `OUT TO LUNCH`.
+- `M` cycles Mode (`10 LIVES`, `10 KILLS`, `3 MIN TIME`), `N` cycles Rules (`STANDARD`, `SUDDEN DEATH`, `DYNAMIC WIND`), `T` toggles Teams (`FREE FOR ALL` / `2V2`), `V` cycles Sky Theme.
+- Settings (mode, rules, teams, sky theme, mute, and keyboard/bot seat layout) persist automatically between launches.
 - `Space`/`Return` (or click `START MATCH`, or `F5`) starts the match.
 - `P` pauses, `Esc` returns to setup/restarts, and `Cmd+Q` quits.
 - Keyboard 1: `A` / `D` rotate, `W` launch/fire.

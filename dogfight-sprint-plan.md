@@ -9,6 +9,7 @@ This plan incorporates all collected findings, including live vAmiga runtime val
 | Sprint 1: Flight Parity Lock | ✅ Complete — 5/5 tests passing (2026-07-06) — Q-quit removed (conflicts WASD) |
 | Sprint 2: Match Flow Parity | ✅ Complete — 9/9 tests passing (2026-07-06) — moving clouds with occlusion added |
 | Sprint 3: Scale and Validation | ✅ Complete — 4-player playtest signed off (2026-12-25); added live controller press-to-join, 3-key keyboard layouts, Mac-friendly `1`-`4`/`Space` lobby controls, forgiving hangar hitboxes, prettier hangars, Dynamic Wind, and cleaned menu copy |
+| Sprint 4: Gameplay & Polish Pass | 🚧 Ready to playtest (v0.5.2) — smooth high-altitude randomized AI Bot pilots (turn-lock, shallow climbs, zoom maneuvers), 2v2 Team Mode, crisp vector biplanes, and persistent preferences |
 
 ## Why emulator runtime matters
 

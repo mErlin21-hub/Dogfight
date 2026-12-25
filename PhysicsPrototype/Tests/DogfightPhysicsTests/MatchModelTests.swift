@@ -901,4 +901,378 @@ final class MatchModelTests: XCTestCase {
         let shifted = originalModel.stepProjectile(origBullet, windFixedX: -30)
         XCTAssertEqual(shifted?.x, 0x4000 + 0x0200 - 30)
     }
+
+    // MARK: - Sprint 4: AI bots and 2v2 team mode
+
+    func testBotPilotTakesOffCleanlyWithoutStalling() {
+        var bot = BotPilot()
+        var combatModel = CombatModel()
+        let originalModel = FlightModelOriginal()
+        var state = CombatState(planes: (0..<4).map { playerID in
+            let orig = FlightModelOriginal.runwayState(playerID: playerID)
+            return CombatPlaneState(
+                playerID: playerID,
+                flight: originalModel.toFlightState(orig),
+                originalFlight: orig,
+                phase: .runway
+            )
+        })
+
+        var everAirborne = Set<Int>()
+        for tick in 0..<215 {
+            var inputs: [Int: CombatInput] = [:]
+            for playerID in 0..<4 {
+                inputs[playerID] = bot.decideInput(for: playerID, state: state, tick: tick)
+            }
+            let result = combatModel.step(state: state, inputs: inputs, deltaTime: 1.0 / 50.0)
+            state = result.state
+            for plane in state.planes where plane.originalFlight?.mode == .flight {
+                everAirborne.insert(plane.playerID)
+            }
+            XCTAssertTrue(result.hits.isEmpty, "Bots should not collide or shoot each other during staggered takeoff (tick \(tick))")
+        }
+
+        XCTAssertEqual(everAirborne, Set(0..<4), "All 4 bots should reach normal flight cleanly")
+        for plane in state.planes {
+            XCTAssertTrue(plane.isAlive, "Bot P\(plane.playerID) should stay alive through takeoff")
+            XCTAssertEqual(plane.originalFlight?.mode, .flight, "Bot P\(plane.playerID) should remain in normal flight after climb-out")
+        }
+    }
+
+    func testBotsAvoidHeadOnMidAirCollision() {
+        var bot = BotPilot()
+        var combatModel = CombatModel()
+        let originalModel = FlightModelOriginal()
+        let p0 = FlightOriginalState(
+            x: FlightModelOriginal.worldXMin + 0x2000,
+            y: 0x4C00,
+            speed: 0x0200,
+            vx: 0x0100,
+            vy: 0,
+            heading: 0x60,
+            mode: .flight
+        )
+        let p1 = FlightOriginalState(
+            x: FlightModelOriginal.worldXMin + 0x6800,
+            y: 0x4C00,
+            speed: 0x0200,
+            vx: -0x0100,
+            vy: 0,
+            heading: 0x00,
+            mode: .flight
+        )
+        var state = CombatState(planes: [
+            CombatPlaneState(playerID: 0, flight: originalModel.toFlightState(p0), originalFlight: p0, phase: .flying),
+            CombatPlaneState(playerID: 1, flight: originalModel.toFlightState(p1), originalFlight: p1, phase: .flying)
+        ])
+
+        var maxVerticalSeparation: Double = 0
+        for tick in 0..<60 {
+            let inputs: [Int: CombatInput] = [
+                0: bot.decideInput(for: 0, state: state, tick: tick),
+                1: bot.decideInput(for: 1, state: state, tick: tick)
+            ]
+            let result = combatModel.step(state: state, inputs: inputs, deltaTime: 1.0 / 50.0)
+            state = result.state
+            XCTAssertTrue(result.hits.isEmpty, "Head-on bots should break vertically and avoid crashing at tick \(tick)")
+            let sep = abs(state.planes[0].flight.position.y - state.planes[1].flight.position.y)
+            maxVerticalSeparation = max(maxVerticalSeparation, sep)
+        }
+
+        XCTAssertTrue(state.planes.allSatisfy(\.isAlive))
+        XCTAssertGreaterThan(maxVerticalSeparation, 120, "Head-on bots should separate vertically well clear of each other")
+    }
+
+    func testBotPilotRecoversFromStallByPointingDown() {
+        var bot = BotPilot()
+        var combatModel = CombatModel()
+        let originalModel = FlightModelOriginal()
+        let recoveryState = FlightOriginalState(
+            x: 0x7000,
+            y: 0x3500,
+            speed: 0x0100,
+            vx: 0,
+            vy: 0,
+            heading: 0x30,
+            mode: .recovery
+        )
+        var state = CombatState(planes: [
+            CombatPlaneState(
+                playerID: 0,
+                flight: originalModel.toFlightState(recoveryState),
+                originalFlight: recoveryState,
+                phase: .recovery
+            )
+        ])
+
+        var recovered = false
+        for tick in 0..<220 {
+            let input = bot.decideInput(for: 0, state: state, tick: tick)
+            state = combatModel.step(state: state, inputs: [0: input], deltaTime: 1.0 / 50.0).state
+            if state.planes[0].originalFlight?.mode == .flight {
+                recovered = true
+                break
+            }
+        }
+
+        XCTAssertTrue(recovered, "Bot should recover from stall by pitching nose down until speed returns")
+    }
+
+    func testFourBotMatchCompletesDeterministically() {
+        func runOnce() -> (MatchState, Int?) {
+            var bot = BotPilot()
+            var matchConfig = MatchConfig()
+            matchConfig.victoryMode = .livesElimination
+            matchConfig.minPlayersToStart = 4
+            matchConfig.timeLimit = 180
+            var combatConfig = CombatConfig()
+            combatConfig.startingLives = 2
+            let combatModel = CombatModel(config: combatConfig, seed: 0xD06F1E7)
+            var matchModel = MatchModel(combatModel: combatModel, config: matchConfig)
+            let originalModel = FlightModelOriginal()
+            let seats = (0..<4).map { MatchSeat(playerID: $0, displayName: "Bot \($0)") }
+            let planes = (0..<4).map { player in
+                let orig = FlightModelOriginal.runwayState(playerID: player, livesRemaining: combatConfig.startingLives)
+                return CombatPlaneState(
+                    playerID: player,
+                    flight: originalModel.toFlightState(orig),
+                    originalFlight: orig,
+                    phase: .runway,
+                    livesRemaining: combatConfig.startingLives
+                )
+            }
+            var state = MatchState(seats: seats, combat: CombatState(planes: planes), phase: .waiting)
+            var tick = 0
+            while tick <= Int(matchConfig.timeLimit * 50) && state.phase != .finished {
+                var inputs: [Int: CombatInput] = [:]
+                for player in 0..<4 {
+                    inputs[player] = bot.decideInput(for: player, state: state.combat, tick: tick)
+                }
+                let result = matchModel.step(state: state, inputs: inputs, deltaTime: 1.0 / 50.0)
+                state = result.state
+                tick += 1
+            }
+            return (state, state.winnerPlayerID)
+        }
+
+        let first = runOnce()
+        let second = runOnce()
+        XCTAssertEqual(first.0.phase, .finished, "4-bot match should finish cleanly within time limit")
+        XCTAssertEqual(first.0, second.0)
+        XCTAssertEqual(first.1, second.1)
+    }
+
+    func testTeamPlayPreventsFriendlyFireAndFriendlyMidAirCollisions() {
+        var model = CombatModel()
+        model.config.teamPlay = true
+        let sharedPos = Vector2(x: 600, y: 500)
+        let planes = [
+            CombatPlaneState(playerID: 0, flight: FlightState(position: sharedPos), phase: .flying, livesRemaining: 5),
+            CombatPlaneState(playerID: 2, flight: FlightState(position: sharedPos), phase: .flying, livesRemaining: 5),
+            CombatPlaneState(playerID: 1, flight: FlightState(position: Vector2(x: 1100, y: 500)), phase: .flying, livesRemaining: 5)
+        ]
+
+        // Same-team mid-air overlap + friendly bullet should cause zero hits.
+        let friendlyBullet = CombatBullet(ownerID: 0, position: sharedPos, velocity: .zero)
+        let friendlyResult = model.step(
+            state: CombatState(planes: planes, bullets: [friendlyBullet]),
+            inputs: [:],
+            deltaTime: 1.0 / 50.0
+        )
+        XCTAssertTrue(friendlyResult.hits.isEmpty, "Teammates must not collide or shoot each other")
+        XCTAssertTrue(friendlyResult.state.planes.allSatisfy(\.isAlive))
+
+        // Opposing-team bullet should still register a hit.
+        let enemyBullet = CombatBullet(ownerID: 0, position: Vector2(x: 1100, y: 500), velocity: .zero)
+        let enemyResult = model.step(
+            state: CombatState(planes: planes, bullets: [enemyBullet]),
+            inputs: [:],
+            deltaTime: 1.0 / 50.0
+        )
+        XCTAssertEqual(enemyResult.hits.count, 1)
+        XCTAssertEqual(enemyResult.hits.first?.targetID, 1)
+    }
+
+    func testTeamPlayLivesAndKillLimitDeclareWinningTeam() {
+        let seats = [
+            MatchSeat(playerID: 0, displayName: "Blue", isActive: true, isReady: true),
+            MatchSeat(playerID: 1, displayName: "Orange", isActive: true, isReady: true),
+            MatchSeat(playerID: 2, displayName: "Green", isActive: true, isReady: true),
+            MatchSeat(playerID: 3, displayName: "Purple", isActive: true, isReady: true)
+        ]
+
+        // Lives elimination: Team 1 eliminated -> Team 0 wins.
+        var livesModel = MatchModel()
+        livesModel.config.victoryMode = .livesElimination
+        livesModel.config.teamPlay = true
+        let livesPlanes = [
+            CombatPlaneState(playerID: 0, phase: .flying, score: 4, livesRemaining: 2),
+            CombatPlaneState(playerID: 1, phase: .eliminated, isAlive: false, livesRemaining: 0),
+            CombatPlaneState(playerID: 2, phase: .eliminated, isAlive: false, score: 1, livesRemaining: 0),
+            CombatPlaneState(playerID: 3, phase: .eliminated, isAlive: false, livesRemaining: 0)
+        ]
+        let livesResult = livesModel.step(
+            state: MatchState(seats: seats, combat: CombatState(planes: livesPlanes), phase: .running, timeRemaining: 60),
+            inputs: [:],
+            deltaTime: 1.0 / 50.0
+        )
+        XCTAssertTrue(livesResult.finished)
+        XCTAssertEqual(livesResult.state.winnerTeamID, 0)
+        XCTAssertEqual(livesResult.state.winnerPlayerID, 0)
+
+        // Kill limit: P0 (6) + P2 (4) = 10 -> Team 0 wins.
+        var killModel = MatchModel()
+        killModel.config.victoryMode = .killLimit
+        killModel.config.killLimit = 10
+        killModel.config.teamPlay = true
+        let killPlanes = [
+            CombatPlaneState(playerID: 0, phase: .flying, score: 6, livesRemaining: 5),
+            CombatPlaneState(playerID: 1, phase: .flying, score: 3, livesRemaining: 5),
+            CombatPlaneState(playerID: 2, phase: .flying, score: 4, livesRemaining: 5),
+            CombatPlaneState(playerID: 3, phase: .flying, score: 2, livesRemaining: 5)
+        ]
+        let killResult = killModel.step(
+            state: MatchState(seats: seats, combat: CombatState(planes: killPlanes), phase: .running, timeRemaining: 60),
+            inputs: [:],
+            deltaTime: 1.0 / 50.0
+        )
+        XCTAssertTrue(killResult.finished)
+        XCTAssertEqual(killResult.state.winnerTeamID, 0)
+        XCTAssertEqual(killResult.state.winnerPlayerID, 0)
+    }
+
+    func testBotsUseHighAltitudeAndAvoidTwitchyOscillation() {
+        var bot = BotPilot(seed: 0xC0FFEE)
+        var combatModel = CombatModel()
+        let originalModel = FlightModelOriginal()
+        var state = CombatState(planes: (0..<4).map { playerID in
+            let orig = FlightModelOriginal.runwayState(playerID: playerID)
+            return CombatPlaneState(
+                playerID: playerID,
+                flight: originalModel.toFlightState(orig),
+                originalFlight: orig,
+                phase: .runway
+            )
+        })
+
+        var maxAltitudeReached: Double = 0
+        var rapidReversals = 0
+        var lastTurnByBot: [Int: (turn: Double, tick: Int)] = [:]
+
+        for tick in 0..<600 {
+            var inputs: [Int: CombatInput] = [:]
+            for playerID in 0..<4 {
+                let wasInFlight = state.planes[playerID].originalFlight?.mode == .flight
+                let input = bot.decideInput(for: playerID, state: state, tick: tick)
+                inputs[playerID] = input
+
+                if wasInFlight && input.flight.turn != 0 {
+                    if let prev = lastTurnByBot[playerID],
+                       prev.turn != input.flight.turn,
+                       tick - prev.tick <= 2 {
+                        rapidReversals += 1
+                    }
+                    lastTurnByBot[playerID] = (input.flight.turn, tick)
+                }
+            }
+            state = combatModel.step(state: state, inputs: inputs, deltaTime: 1.0 / 50.0).state
+            for plane in state.planes where plane.isAlive {
+                maxAltitudeReached = max(maxAltitudeReached, plane.flight.position.y)
+            }
+        }
+
+        XCTAssertGreaterThan(maxAltitudeReached, 650, "Bots should actively climb into high altitude (> 650)")
+        XCTAssertEqual(rapidReversals, 0, "Bots must not rapidly flip turn direction (+1 <-> -1) within 2 ticks")
+    }
+
+    func testBotPilotDifferentSeedsProduceVariedBehavior() {
+        func recordInputs(seed: UInt64) -> [[Int]] {
+            var bot = BotPilot(seed: seed)
+            var combatModel = CombatModel()
+            let originalModel = FlightModelOriginal()
+            var state = CombatState(planes: (0..<4).map { playerID in
+                let orig = FlightModelOriginal.runwayState(playerID: playerID)
+                return CombatPlaneState(
+                    playerID: playerID,
+                    flight: originalModel.toFlightState(orig),
+                    originalFlight: orig,
+                    phase: .runway
+                )
+            })
+            var history: [[Int]] = []
+            for tick in 0..<220 {
+                var inputs: [Int: CombatInput] = [:]
+                var row: [Int] = []
+                for playerID in 0..<4 {
+                    let input = bot.decideInput(for: playerID, state: state, tick: tick)
+                    inputs[playerID] = input
+                    row.append(Int(input.flight.turn))
+                    row.append(input.fire ? 1 : 0)
+                }
+                history.append(row)
+                state = combatModel.step(state: state, inputs: inputs, deltaTime: 1.0 / 50.0).state
+            }
+            return history
+        }
+
+        let first = recordInputs(seed: 0x1111)
+        let second = recordInputs(seed: 0x9999)
+        XCTAssertNotEqual(first, second, "Distinct seeds should produce varied launch orders and maneuvers")
+    }
+
+    func testBotPilotTakesOpportunisticShotDuringStallRecovery() {
+        let originalModel = FlightModelOriginal()
+        let recoveryState = FlightOriginalState(
+            x: 0x7000,
+            y: 0x3500,
+            speed: 0x0100,
+            vx: 0,
+            vy: 0,
+            heading: 0x90,
+            counter: 0,
+            mode: .recovery
+        )
+        let targetState = FlightOriginalState(
+            x: 0x7000,
+            y: 0x5500,
+            speed: 0x0180,
+            heading: 0x60,
+            mode: .flight
+        )
+
+        // Enemy directly in front of recovering bot -> should fire.
+        var bot = BotPilot(seed: 0x4242)
+        var combatModel = CombatModel()
+        var enemyState = CombatState(planes: [
+            CombatPlaneState(playerID: 0, flight: originalModel.toFlightState(recoveryState), originalFlight: recoveryState, phase: .recovery),
+            CombatPlaneState(playerID: 1, flight: originalModel.toFlightState(targetState), originalFlight: targetState, phase: .flying)
+        ])
+        var shotsFiredAtEnemy = 0
+        for tick in 0..<40 {
+            let input = bot.decideInput(for: 0, state: enemyState, teamPlay: false, tick: tick)
+            let result = combatModel.step(state: enemyState, inputs: [0: input], deltaTime: 1.0 / 50.0)
+            if enemyState.planes[0].originalFlight?.mode == .recovery {
+                shotsFiredAtEnemy += result.bulletsFired
+            }
+            enemyState = result.state
+        }
+        XCTAssertGreaterThan(shotsFiredAtEnemy, 0, "Bot should take opportunistic shot at enemy crossing its nose during stall recovery")
+
+        // Teammate directly in front in team mode -> must NOT fire.
+        var teamBot = BotPilot(seed: 0x4242)
+        var teamModel = CombatModel()
+        teamModel.config.teamPlay = true
+        var teamState = CombatState(planes: [
+            CombatPlaneState(playerID: 0, flight: originalModel.toFlightState(recoveryState), originalFlight: recoveryState, phase: .recovery),
+            CombatPlaneState(playerID: 2, flight: originalModel.toFlightState(targetState), originalFlight: targetState, phase: .flying)
+        ])
+        var shotsFiredAtTeammate = 0
+        for tick in 0..<40 {
+            let input = teamBot.decideInput(for: 0, state: teamState, teamPlay: true, tick: tick)
+            let result = teamModel.step(state: teamState, inputs: [0: input], deltaTime: 1.0 / 50.0)
+            shotsFiredAtTeammate += result.bulletsFired
+            teamState = result.state
+        }
+        XCTAssertEqual(shotsFiredAtTeammate, 0, "Bot must not fire at a teammate during stall recovery in team mode")
+    }
 }

@@ -29,6 +29,8 @@ public struct CombatConfig: Sendable {
     public var crosswindFixedPerTick: Int = 0
     /// Enables smooth bidirectional gusting wind that shifts speed and direction over time.
     public var isDynamicWindEnabled: Bool = false
+    /// When enabled, players on the same team (playerID % 2) cannot shoot or collide with each other.
+    public var teamPlay: Bool = false
 
     public init() {}
 }
@@ -152,6 +154,10 @@ public struct CombatModel: Sendable {
     public var originalFlightModel: FlightModelOriginal
     public var config: CombatConfig
     private var rngState: UInt64
+
+    public static func teamID(for playerID: Int) -> Int {
+        abs(playerID) % 2
+    }
 
     public init(flightModel: FlightModel = FlightModel(), config: CombatConfig = CombatConfig(), seed: UInt64 = 0xD06F1E7) {
         self.flightModel = flightModel
@@ -290,6 +296,7 @@ public struct CombatModel: Sendable {
                           second.isAlive,
                           isAirborne(first.phase),
                           isAirborne(second.phase),
+                          !(config.teamPlay && Self.teamID(for: first.playerID) == Self.teamID(for: second.playerID)),
                           wrappedDistance(first.flight.position, second.flight.position) <= config.planeRadius * 2 else {
                         continue
                     }
@@ -310,6 +317,9 @@ public struct CombatModel: Sendable {
                 guard next.planes[planeIndex].isAlive else { continue }
                 let plane = next.planes[planeIndex]
                 guard plane.playerID != bullet.ownerID else { continue }
+                if config.teamPlay && Self.teamID(for: bullet.ownerID) == Self.teamID(for: plane.playerID) {
+                    continue
+                }
 
                 let delta = plane.flight.position - bullet.position
                 let hitDistance = config.planeRadius + config.bulletRadius

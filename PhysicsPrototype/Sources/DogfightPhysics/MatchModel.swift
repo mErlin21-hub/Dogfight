@@ -73,6 +73,7 @@ public struct MatchConfig: Sendable {
     public var killLimit: Int = 10
     public var timeLimit: Double = 180
     public var minPlayersToStart: Int = 2
+    public var teamPlay: Bool = false
 
     public init() {}
 }
@@ -87,6 +88,7 @@ public struct MatchState: Equatable, Sendable {
     public var phase: MatchPhase
     public var timeRemaining: Double
     public var winnerPlayerID: Int?
+    public var winnerTeamID: Int?
     public var seats: [MatchSeat]
     public var combat: CombatState
 
@@ -95,11 +97,13 @@ public struct MatchState: Equatable, Sendable {
         combat: CombatState,
         phase: MatchPhase = .waiting,
         timeRemaining: Double = 0,
-        winnerPlayerID: Int? = nil
+        winnerPlayerID: Int? = nil,
+        winnerTeamID: Int? = nil
     ) {
         self.phase = phase
         self.timeRemaining = timeRemaining
         self.winnerPlayerID = winnerPlayerID
+        self.winnerTeamID = winnerTeamID
         self.seats = seats
         self.combat = combat
     }
@@ -121,6 +125,14 @@ public struct MatchModel: Sendable {
     public init(combatModel: CombatModel = CombatModel(), config: MatchConfig = MatchConfig()) {
         self.combatModel = combatModel
         self.config = config
+    }
+
+    public static func teamID(for playerID: Int) -> Int {
+        CombatModel.teamID(for: playerID)
+    }
+
+    public static func teamLabel(for teamID: Int) -> String {
+        teamID == 0 ? "BLUE + GREEN" : "ORANGE + PURPLE"
     }
 
     public mutating func step(state: MatchState, inputs: [Int: CombatInput], deltaTime: Double) -> MatchStepResult {
@@ -148,37 +160,81 @@ public struct MatchModel: Sendable {
         }
 
         next.timeRemaining = max(0, next.timeRemaining - dt)
+        combatModel.config.teamPlay = config.teamPlay
         let result = combatModel.step(state: next.combat, inputs: inputs, deltaTime: dt)
         next.combat = result.state
 
         let activePlayerIDs = Set(activeSeats.map(\.playerID))
 
-        switch config.victoryMode {
-        case .livesElimination:
-            let contenders = next.combat.planes.filter {
-                activePlayerIDs.contains($0.playerID) && $0.livesRemaining > 0
+        if config.teamPlay {
+            switch config.victoryMode {
+            case .livesElimination:
+                let contenders = next.combat.planes.filter {
+                    activePlayerIDs.contains($0.playerID) && $0.livesRemaining > 0
+                }
+                let survivingTeams = Set(contenders.map { Self.teamID(for: $0.playerID) })
+                if survivingTeams.count <= 1 {
+                    let winTeam = survivingTeams.first
+                    next.phase = .finished
+                    next.winnerTeamID = winTeam
+                    next.winnerPlayerID = winTeam.flatMap { topScorer(in: next.combat, activePlayerIDs: activePlayerIDs, teamID: $0) }
+                    finished = true
+                }
+            case .killLimit:
+                if let winTeam = winningTeamByKills(in: next.combat, activePlayerIDs: activePlayerIDs) {
+                    next.phase = .finished
+                    next.winnerTeamID = winTeam
+                    next.winnerPlayerID = topScorer(in: next.combat, activePlayerIDs: activePlayerIDs, teamID: winTeam)
+                    finished = true
+                }
+                if !finished && next.timeRemaining <= 0 {
+                    let winTeam = winningTeamByScore(in: next.combat, activePlayerIDs: activePlayerIDs)
+                    next.phase = .finished
+                    next.winnerTeamID = winTeam
+                    next.winnerPlayerID = winTeam.flatMap { topScorer(in: next.combat, activePlayerIDs: activePlayerIDs, teamID: $0) }
+                    finished = true
+                }
+            case .timeLimit:
+                if next.timeRemaining <= 0 {
+                    let winTeam = winningTeamByScore(in: next.combat, activePlayerIDs: activePlayerIDs)
+                    next.phase = .finished
+                    next.winnerTeamID = winTeam
+                    next.winnerPlayerID = winTeam.flatMap { topScorer(in: next.combat, activePlayerIDs: activePlayerIDs, teamID: $0) }
+                    finished = true
+                }
             }
-            if contenders.count <= 1 {
-                next.phase = .finished
-                next.winnerPlayerID = contenders.first?.playerID
-                finished = true
-            }
-        case .killLimit:
-            if let killWinner = winnerByKills(in: next.combat, activePlayerIDs: activePlayerIDs) {
-                next.phase = .finished
-                next.winnerPlayerID = killWinner
-                finished = true
-            }
-            if !finished && next.timeRemaining <= 0 {
-                next.phase = .finished
-                next.winnerPlayerID = winnerByScore(in: next.combat, activePlayerIDs: activePlayerIDs)
-                finished = true
-            }
-        case .timeLimit:
-            if next.timeRemaining <= 0 {
-                next.phase = .finished
-                next.winnerPlayerID = winnerByScore(in: next.combat, activePlayerIDs: activePlayerIDs)
-                finished = true
+        } else {
+            switch config.victoryMode {
+            case .livesElimination:
+                let contenders = next.combat.planes.filter {
+                    activePlayerIDs.contains($0.playerID) && $0.livesRemaining > 0
+                }
+                if contenders.count <= 1 {
+                    next.phase = .finished
+                    next.winnerTeamID = nil
+                    next.winnerPlayerID = contenders.first?.playerID
+                    finished = true
+                }
+            case .killLimit:
+                if let killWinner = winnerByKills(in: next.combat, activePlayerIDs: activePlayerIDs) {
+                    next.phase = .finished
+                    next.winnerTeamID = nil
+                    next.winnerPlayerID = killWinner
+                    finished = true
+                }
+                if !finished && next.timeRemaining <= 0 {
+                    next.phase = .finished
+                    next.winnerTeamID = nil
+                    next.winnerPlayerID = winnerByScore(in: next.combat, activePlayerIDs: activePlayerIDs)
+                    finished = true
+                }
+            case .timeLimit:
+                if next.timeRemaining <= 0 {
+                    next.phase = .finished
+                    next.winnerTeamID = nil
+                    next.winnerPlayerID = winnerByScore(in: next.combat, activePlayerIDs: activePlayerIDs)
+                    finished = true
+                }
             }
         }
 
@@ -239,6 +295,40 @@ public struct MatchModel: Sendable {
             return $0.score > $1.score
         }
         return best.first?.playerID
+    }
+
+    private func teamScores(in combat: CombatState, activePlayerIDs: Set<Int>) -> [Int: Int] {
+        var totals: [Int: Int] = [:]
+        for plane in combat.planes where activePlayerIDs.contains(plane.playerID) {
+            let team = Self.teamID(for: plane.playerID)
+            totals[team, default: 0] += plane.score
+        }
+        return totals
+    }
+
+    private func winningTeamByKills(in combat: CombatState, activePlayerIDs: Set<Int>) -> Int? {
+        let totals = teamScores(in: combat, activePlayerIDs: activePlayerIDs)
+        for team in [0, 1] {
+            if (totals[team] ?? 0) >= config.killLimit {
+                return team
+            }
+        }
+        return nil
+    }
+
+    private func winningTeamByScore(in combat: CombatState, activePlayerIDs: Set<Int>) -> Int? {
+        let totals = teamScores(in: combat, activePlayerIDs: activePlayerIDs)
+        let s0 = totals[0] ?? 0
+        let s1 = totals[1] ?? 0
+        if s0 == s1 { return nil }
+        return s0 > s1 ? 0 : 1
+    }
+
+    private func topScorer(in combat: CombatState, activePlayerIDs: Set<Int>, teamID: Int) -> Int? {
+        combat.planes
+            .filter { activePlayerIDs.contains($0.playerID) && Self.teamID(for: $0.playerID) == teamID }
+            .sorted { $0.score == $1.score ? $0.playerID < $1.playerID : $0.score > $1.score }
+            .first?.playerID
     }
 
     public static func computeAwards(stats: [Int: MatchPlayerStats], activePlayerIDs: Set<Int>) -> [MatchAward] {
