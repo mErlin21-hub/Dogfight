@@ -60,6 +60,8 @@ public final class DogfightView extends SurfaceView implements SurfaceHolder.Cal
     private Thread renderThread;
     private volatile boolean running = false;
     private final Object stateLock = new Object();
+    private final java.util.concurrent.ConcurrentLinkedQueue<Runnable> pendingActions =
+        new java.util.concurrent.ConcurrentLinkedQueue<>();
 
     private final SharedPreferences prefs;
     private final SoundEngine sound;
@@ -72,8 +74,10 @@ public final class DogfightView extends SurfaceView implements SurfaceHolder.Cal
     private final Paint uiStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF uiRect = new RectF();
 
-    public Screen screen = Screen.TITLE;
-    public boolean paused = false;
+    public volatile Screen screen = Screen.TITLE;
+    public volatile boolean paused = false;
+    private volatile CombatAndMatchModel.MatchPhase currentPhase = CombatAndMatchModel.MatchPhase.WAITING;
+    private volatile int[] seatPadIds = new int[] { -1, -1, -1, -1 };
     public SkyTheme skyTheme = SkyTheme.CLASSIC_COBALT;
     public FlightModelOriginal.ArenaMap arenaMap = FlightModelOriginal.ArenaMap.AIRFIELD;
 
@@ -91,7 +95,7 @@ public final class DogfightView extends SurfaceView implements SurfaceHolder.Cal
 
     // Lobby menu focus: 0..3 seats, 4 mode, 5 map, 6 balloons, 7 rules, 8 teams, 9 sky, 10 mute, 11 START
     public int lobbyFocus = 11;
-    private int connectedPadCount = 0;
+    private final java.util.ArrayList<Integer> connectedPadIds = new java.util.ArrayList<>();
 
     private double simAcc = 0;
     private double pulsePhase = 0;
@@ -114,6 +118,7 @@ public final class DogfightView extends SurfaceView implements SurfaceHolder.Cal
         uiStroke.setStyle(Paint.Style.STROKE);
         loadPrefs();
         model.resetMatch(arenaMap);
+        currentPhase = model.phase;
         syncSeatActive();
         getHolder().addCallback(this);
         setFocusable(true);
@@ -157,155 +162,247 @@ public final class DogfightView extends SurfaceView implements SurfaceHolder.Cal
         e.apply();
     }
 
+    private void postAction(Runnable r) {
+        pendingActions.offer(r);
+    }
+
+    private void publishSeatPadIds() {
+        int[] snap = new int[4];
+        for (int i = 0; i < 4; i++) {
+            snap[i] = (seatKinds[i] == SeatKind.CONTROLLER) ? seatDeviceIds[i] : -1;
+        }
+        seatPadIds = snap;
+    }
+
     private void syncSeatActive() {
         for (int i = 0; i < 4; i++) {
             model.seatActive[i] = seatKinds[i].isActive();
         }
+        publishSeatPadIds();
     }
 
-    public void setConnectedPadCount(int count) {
-        this.connectedPadCount = count;
+    public boolean isInActiveFlight() {
+        return screen == Screen.PLAYING && !paused && currentPhase == CombatAndMatchModel.MatchPhase.RUNNING;
+    }
+
+    public int padSlotNumber(int deviceId) {
+        int idx = connectedPadIds.indexOf(deviceId);
+        return idx >= 0 ? (idx + 1) : 1;
+    }
+
+    private void clearControllerSeat(int seatIndex) {
+        seatDeviceIds[seatIndex] = -1;
+        deviceTurn[seatIndex] = 0;
+        deviceAction[seatIndex] = false;
+        boolean remoteTaken = false;
+        for (int j = 0; j < 4; j++) {
+            if (j != seatIndex && seatKinds[j] == SeatKind.REMOTE) {
+                remoteTaken = true;
+                break;
+            }
+        }
+        seatKinds[seatIndex] = (seatIndex == 0 && !remoteTaken) ? SeatKind.REMOTE : SeatKind.OUT;
+    }
+
+    public void setConnectedPads(int[] deviceIds) {
+        final int[] copy = deviceIds != null ? deviceIds.clone() : new int[0];
+        if (renderThread == null) {
+            synchronized (stateLock) {
+                applyConnectedPads(copy);
+            }
+        } else {
+            postAction(() -> applyConnectedPads(copy));
+        }
+    }
+
+    private void applyConnectedPads(int[] deviceIds) {
+        connectedPadIds.clear();
+        for (int id : deviceIds) {
+            if (!connectedPadIds.contains(id)) connectedPadIds.add(id);
+        }
+        for (int i = 0; i < 4; i++) {
+            if (seatKinds[i] == SeatKind.CONTROLLER && !connectedPadIds.contains(seatDeviceIds[i])) {
+                clearControllerSeat(i);
+            }
+        }
+        if (screen != Screen.PLAYING && !connectedPadIds.isEmpty()) {
+            boolean anyController = false;
+            for (int i = 0; i < 4; i++) {
+                if (seatKinds[i] == SeatKind.CONTROLLER) {
+                    anyController = true;
+                    break;
+                }
+            }
+            if (!anyController && seatKinds[0] == SeatKind.REMOTE) {
+                seatKinds[0] = SeatKind.CONTROLLER;
+                seatDeviceIds[0] = connectedPadIds.get(0);
+            }
+        }
+        syncSeatActive();
     }
 
     public int seatForDevice(int deviceId) {
+        int[] snap = seatPadIds;
         for (int i = 0; i < 4; i++) {
-            if (seatKinds[i] == SeatKind.CONTROLLER && seatDeviceIds[i] == deviceId) return i;
+            if (snap[i] == deviceId) return i;
         }
         return -1;
     }
 
     public void onDeviceDisconnected(int deviceId) {
-        synchronized (stateLock) {
-            for (int i = 0; i < 4; i++) {
-                if (seatKinds[i] == SeatKind.CONTROLLER && seatDeviceIds[i] == deviceId) {
-                    seatDeviceIds[i] = -1;
-                    deviceTurn[i] = 0;
-                    deviceAction[i] = false;
-                }
-            }
-        }
+        postAction(() -> applyDeviceDisconnected(deviceId));
     }
 
-    /** Assigns an unassigned gamepad to the first open seat (or replaces a bot/remote slot) when pressing A in lobby. */
-    public boolean joinController(int deviceId) {
-        synchronized (stateLock) {
-            if (screen == Screen.TITLE) {
-                screen = Screen.LOBBY;
-                sound.play(SoundEngine.Event.CUE, 0);
-                return true;
+    private void applyDeviceDisconnected(int deviceId) {
+        connectedPadIds.remove(Integer.valueOf(deviceId));
+        for (int i = 0; i < 4; i++) {
+            if (seatKinds[i] == SeatKind.CONTROLLER && seatDeviceIds[i] == deviceId) {
+                clearControllerSeat(i);
             }
-            if (screen != Screen.LOBBY) return false;
-            if (seatForDevice(deviceId) >= 0) return false;
+        }
+        syncSeatActive();
+    }
 
-            int target = -1;
+    /** Assigns an unassigned gamepad to P1/REMOTE, open seat, or bot slot when confirming from title/lobby. */
+    public boolean joinController(int deviceId) {
+        postAction(() -> applyJoinController(deviceId));
+        return true;
+    }
+
+    private void applyJoinController(int deviceId) {
+        if (!connectedPadIds.contains(deviceId)) connectedPadIds.add(deviceId);
+        boolean fromTitle = (screen == Screen.TITLE);
+        if (fromTitle) {
+            screen = Screen.LOBBY;
+        }
+        if (screen != Screen.LOBBY) return;
+        if (seatForDevice(deviceId) >= 0) {
+            if (fromTitle) {
+                sound.play(SoundEngine.Event.CUE, 0);
+            }
+            return;
+        }
+
+        int target = -1;
+        for (int i = 0; i < 4; i++) {
+            if (seatKinds[i] == SeatKind.REMOTE) { target = i; break; }
+        }
+        if (target < 0) {
             for (int i = 0; i < 4; i++) {
                 if (seatKinds[i] == SeatKind.OUT) { target = i; break; }
             }
-            if (target < 0) {
-                for (int i = 0; i < 4; i++) {
-                    if (seatKinds[i].isBot()) { target = i; break; }
-                }
-            }
-            if (target < 0) target = 0;
-
-            seatKinds[target] = SeatKind.CONTROLLER;
-            seatDeviceIds[target] = deviceId;
-            syncSeatActive();
-            sound.play(SoundEngine.Event.LAUNCH, SoundEngine.panForArenaX(target * 480.0 + 240.0));
-            return true;
         }
+        if (target < 0) {
+            for (int i = 0; i < 4; i++) {
+                if (seatKinds[i].isBot()) { target = i; break; }
+            }
+        }
+        if (target < 0) target = 0;
+
+        seatKinds[target] = SeatKind.CONTROLLER;
+        seatDeviceIds[target] = deviceId;
+        syncSeatActive();
+        sound.play(fromTitle ? SoundEngine.Event.CUE : SoundEngine.Event.LAUNCH,
+            fromTitle ? 0 : SoundEngine.panForArenaX(target * 480.0 + 240.0));
     }
 
     public void onLobbyMove(int dy) {
-        synchronized (stateLock) {
-            lobbyFocus = (lobbyFocus + dy + 12) % 12;
-        }
+        postAction(() -> lobbyFocus = (lobbyFocus + dy + 12) % 12);
     }
 
     public void onLobbyActivate() {
-        synchronized (stateLock) {
-            if (screen == Screen.TITLE) {
-                screen = Screen.LOBBY;
-                sound.play(SoundEngine.Event.CUE, 0);
-                return;
-            }
-            if (screen == Screen.PLAYING) {
-                if (model.phase == CombatAndMatchModel.MatchPhase.FINISHED) returnToLobby();
-                return;
-            }
-            if (lobbyFocus >= 0 && lobbyFocus < 4) {
-                cycleSeat(lobbyFocus);
-            } else if (lobbyFocus == 4) {
-                model.victoryMode = model.victoryMode.next(); savePrefs();
-            } else if (lobbyFocus == 5) {
-                arenaMap = arenaMap.next(); savePrefs();
-            } else if (lobbyFocus == 6) {
-                model.balloonsEnabled = !model.balloonsEnabled; savePrefs();
-            } else if (lobbyFocus == 7) {
-                model.arenaTwist = model.arenaTwist.next(); savePrefs();
-            } else if (lobbyFocus == 8) {
-                model.teamPlay = !model.teamPlay; savePrefs();
-            } else if (lobbyFocus == 9) {
-                skyTheme = skyTheme.next(); savePrefs();
-            } else if (lobbyFocus == 10) {
-                sound.setMuted(!sound.isMuted()); savePrefs();
-            } else if (lobbyFocus == 11) {
-                startMatch();
-            }
+        postAction(this::applyLobbyActivate);
+    }
+
+    private void applyLobbyActivate() {
+        if (screen == Screen.TITLE) {
+            screen = Screen.LOBBY;
+            sound.play(SoundEngine.Event.CUE, 0);
+            return;
+        }
+        if (screen == Screen.PLAYING) {
+            if (model.phase == CombatAndMatchModel.MatchPhase.FINISHED) returnToLobby();
+            return;
+        }
+        if (lobbyFocus >= 0 && lobbyFocus < 4) {
+            cycleSeat(lobbyFocus, 1);
+        } else if (lobbyFocus == 4) {
+            model.victoryMode = model.victoryMode.next(); savePrefs();
+        } else if (lobbyFocus == 5) {
+            arenaMap = arenaMap.next(); savePrefs();
+        } else if (lobbyFocus == 6) {
+            model.balloonsEnabled = !model.balloonsEnabled; savePrefs();
+        } else if (lobbyFocus == 7) {
+            model.arenaTwist = model.arenaTwist.next(); savePrefs();
+        } else if (lobbyFocus == 8) {
+            model.teamPlay = !model.teamPlay; savePrefs();
+        } else if (lobbyFocus == 9) {
+            skyTheme = skyTheme.next(); savePrefs();
+        } else if (lobbyFocus == 10) {
+            sound.setMuted(!sound.isMuted()); savePrefs();
+        } else if (lobbyFocus == 11) {
+            startMatch();
         }
     }
 
     public void onLobbyCycleSide(int dir) {
-        synchronized (stateLock) {
-            if (screen != Screen.LOBBY) return;
-            if (lobbyFocus >= 0 && lobbyFocus < 4) cycleSeat(lobbyFocus);
-            else onLobbyActivate();
-        }
+        postAction(() -> applyLobbyCycleSide(dir));
+    }
+
+    private void applyLobbyCycleSide(int dir) {
+        if (screen != Screen.LOBBY) return;
+        if (lobbyFocus >= 0 && lobbyFocus < 4) cycleSeat(lobbyFocus, dir);
+        else applyLobbyActivate();
     }
 
     public void onStartOrPause() {
-        synchronized (stateLock) {
-            if (screen == Screen.TITLE) {
-                screen = Screen.LOBBY;
-                sound.play(SoundEngine.Event.CUE, 0);
-            } else if (screen == Screen.LOBBY) {
-                startMatch();
-            } else if (model.phase == CombatAndMatchModel.MatchPhase.RUNNING) {
-                paused = !paused;
-                if (paused) sound.silenceEngines();
-            } else if (model.phase == CombatAndMatchModel.MatchPhase.FINISHED) {
-                returnToLobby();
-            }
+        postAction(this::applyStartOrPause);
+    }
+
+    private void applyStartOrPause() {
+        if (screen == Screen.TITLE) {
+            screen = Screen.LOBBY;
+            sound.play(SoundEngine.Event.CUE, 0);
+        } else if (screen == Screen.LOBBY) {
+            startMatch();
+        } else if (model.phase == CombatAndMatchModel.MatchPhase.RUNNING) {
+            paused = !paused;
+            if (paused) sound.silenceEngines();
+        } else if (model.phase == CombatAndMatchModel.MatchPhase.FINISHED) {
+            returnToLobby();
         }
     }
 
     public boolean onFinishedConfirm() {
-        synchronized (stateLock) {
-            if (screen == Screen.PLAYING && model.phase == CombatAndMatchModel.MatchPhase.FINISHED) {
-                returnToLobby();
-                return true;
-            }
-            return false;
+        if (screen == Screen.PLAYING && currentPhase == CombatAndMatchModel.MatchPhase.FINISHED) {
+            postAction(this::returnToLobby);
+            return true;
         }
+        return false;
     }
 
     public boolean onBack() {
-        synchronized (stateLock) {
-            if (screen == Screen.PLAYING) {
-                if (model.phase == CombatAndMatchModel.MatchPhase.RUNNING && !paused) {
-                    paused = true;
-                    sound.silenceEngines();
-                    return true;
-                }
-                returnToLobby();
-                return true;
-            }
-            if (screen == Screen.LOBBY) {
-                screen = Screen.TITLE;
-                return true;
-            }
-            return false;
+        if (screen == Screen.PLAYING) {
+            postAction(this::applyBackFromPlaying);
+            return true;
         }
+        if (screen == Screen.LOBBY) {
+            postAction(() -> {
+                if (screen == Screen.LOBBY) screen = Screen.TITLE;
+            });
+            return true;
+        }
+        return false;
+    }
+
+    private void applyBackFromPlaying() {
+        if (screen != Screen.PLAYING) return;
+        if (model.phase == CombatAndMatchModel.MatchPhase.RUNNING && !paused) {
+            paused = true;
+            sound.silenceEngines();
+            return;
+        }
+        returnToLobby();
     }
 
     public boolean canStart() {
@@ -321,25 +418,48 @@ public final class DogfightView extends SurfaceView implements SurfaceHolder.Cal
         return model.teamPlay ? (t0 && t1) : (active >= 2);
     }
 
-    private void cycleSeat(int id) {
-        SeatKind cur = seatKinds[id];
+    private void cycleSeat(int id, int dir) {
+        java.util.ArrayList<int[]> options = new java.util.ArrayList<>();
+        // Connected gamepads not already assigned to another seat
+        for (int padId : connectedPadIds) {
+            boolean takenByOther = false;
+            for (int j = 0; j < 4; j++) {
+                if (j != id && seatKinds[j] == SeatKind.CONTROLLER && seatDeviceIds[j] == padId) {
+                    takenByOther = true;
+                    break;
+                }
+            }
+            if (!takenByOther) options.add(new int[] { SeatKind.CONTROLLER.ordinal(), padId });
+        }
         boolean remoteTaken = false;
-        for (int i = 0; i < 4; i++) {
-            if (i != id && seatKinds[i] == SeatKind.REMOTE) remoteTaken = true;
-        }
-        SeatKind next;
-        switch (cur) {
-            case REMOTE: next = SeatKind.BOT_EASY; break;
-            case CONTROLLER: seatDeviceIds[id] = -1; next = SeatKind.BOT_EASY; break;
-            case BOT_EASY: next = SeatKind.BOT_NORMAL; break;
-            case BOT_NORMAL: next = SeatKind.BOT_ACE; break;
-            case BOT_ACE: next = SeatKind.OUT; break;
-            case OUT:
-            default:
-                next = remoteTaken ? SeatKind.BOT_EASY : SeatKind.REMOTE;
+        for (int j = 0; j < 4; j++) {
+            if (j != id && seatKinds[j] == SeatKind.REMOTE) {
+                remoteTaken = true;
                 break;
+            }
         }
-        seatKinds[id] = next;
+        if (!remoteTaken) options.add(new int[] { SeatKind.REMOTE.ordinal(), -1 });
+        options.add(new int[] { SeatKind.BOT_EASY.ordinal(), -1 });
+        options.add(new int[] { SeatKind.BOT_NORMAL.ordinal(), -1 });
+        options.add(new int[] { SeatKind.BOT_ACE.ordinal(), -1 });
+        options.add(new int[] { SeatKind.OUT.ordinal(), -1 });
+
+        int curKind = seatKinds[id].ordinal();
+        int curDev = (seatKinds[id] == SeatKind.CONTROLLER) ? seatDeviceIds[id] : -1;
+        int curIdx = -1;
+        for (int k = 0; k < options.size(); k++) {
+            if (options.get(k)[0] == curKind && options.get(k)[1] == curDev) {
+                curIdx = k;
+                break;
+            }
+        }
+        int step = (dir >= 0) ? 1 : -1;
+        int nextIdx = (curIdx < 0) ? 0 : (curIdx + step + options.size()) % options.size();
+        int[] chosen = options.get(nextIdx);
+        seatKinds[id] = SeatKind.values()[chosen[0]];
+        seatDeviceIds[id] = chosen[1];
+        deviceTurn[id] = 0;
+        deviceAction[id] = false;
         syncSeatActive();
         savePrefs();
     }
@@ -353,6 +473,7 @@ public final class DogfightView extends SurfaceView implements SurfaceHolder.Cal
         simAcc = 0;
         paused = false;
         model.startMatch(arenaMap);
+        currentPhase = model.phase;
         prevPlanes = model.snapshotPlanes();
         screen = Screen.PLAYING;
         sound.play(SoundEngine.Event.CUE, 0);
@@ -364,6 +485,7 @@ public final class DogfightView extends SurfaceView implements SurfaceHolder.Cal
         paused = false;
         simAcc = 0;
         model.resetMatch(arenaMap);
+        currentPhase = model.phase;
         prevPlanes = null;
         screen = Screen.LOBBY;
     }
@@ -420,22 +542,30 @@ public final class DogfightView extends SurfaceView implements SurfaceHolder.Cal
             double dt = Math.min(0.1, Math.max(0.0, (nowNs - lastNs) / 1_000_000_000.0));
             lastNs = nowNs;
 
-            synchronized (stateLock) {
-                stepFrame(dt);
-                Canvas canvas = getHolder().lockCanvas();
-                if (canvas != null) {
-                    try {
-                        drawFrame(canvas);
-                    } finally {
-                        getHolder().unlockCanvasAndPost(canvas);
-                    }
+            Runnable cmd;
+            while ((cmd = pendingActions.poll()) != null) {
+                cmd.run();
+            }
+
+            stepFrame(dt);
+
+            Canvas canvas = null;
+            try {
+                canvas = getHolder().lockHardwareCanvas();
+            } catch (Throwable ignored) {
+                canvas = getHolder().lockCanvas();
+            }
+            if (canvas != null) {
+                try {
+                    drawFrame(canvas);
+                } finally {
+                    getHolder().unlockCanvasAndPost(canvas);
                 }
             }
 
             long frameMs = (System.nanoTime() - nowNs) / 1_000_000L;
-            if (frameMs < 14) {
-                try { Thread.sleep(14 - frameMs); } catch (InterruptedException ignored) {}
-            }
+            long sleepMs = Math.max(2L, 16L - frameMs);
+            try { Thread.sleep(sleepMs); } catch (InterruptedException ignored) {}
         }
     }
 
@@ -497,6 +627,7 @@ public final class DogfightView extends SurfaceView implements SurfaceHolder.Cal
         CombatAndMatchModel.Plane[] before = model.snapshotPlanes();
         prevPlanes = before;
         CombatAndMatchModel.StepResult res = model.step(inputs, FIXED_STEP);
+        currentPhase = model.phase;
 
         // Effects & audio
         for (int i = 0; i < Math.min(2, res.newBullets.size()); i++) {
@@ -792,7 +923,7 @@ public final class DogfightView extends SurfaceView implements SurfaceHolder.Cal
 
         if (Math.sin(pulsePhase * 4.5) > -0.3) {
             uiPaint.setColor(0xFFFFFF00); uiPaint.setTextSize(h * 0.042f);
-            c.drawText("PRESS OK OR CONTROLLER A", w * 0.5f, h * 0.77f, uiPaint);
+            c.drawText("PRESS OK OR CONTROLLER X / A", w * 0.5f, h * 0.77f, uiPaint);
         }
     }
 
@@ -873,8 +1004,10 @@ public final class DogfightView extends SurfaceView implements SurfaceHolder.Cal
         c.drawText("PILOT ASSIGNMENT", left + 36, top + 52, uiPaint);
 
         uiPaint.setTextAlign(Paint.Align.RIGHT);
-        String hint = connectedPadCount > 0 ? (connectedPadCount + " GAMEPAD" + (connectedPadCount == 1 ? "" : "S") + " · PRESS A") : "D-PAD + OK TO SELECT";
-        uiPaint.setColor(connectedPadCount > 0 ? 0xFF73FF73 : 0xB8FFFFFF); uiPaint.setTextSize(19f);
+        String hint = !connectedPadIds.isEmpty()
+            ? (connectedPadIds.size() + " GAMEPAD" + (connectedPadIds.size() == 1 ? "" : "S") + " READY")
+            : "D-PAD + OK TO SELECT";
+        uiPaint.setColor(!connectedPadIds.isEmpty() ? 0xFF73FF73 : 0xB8FFFFFF); uiPaint.setTextSize(19f);
         c.drawText(hint, left + pw - 36, top + 50, uiPaint);
 
         float rowY = top + 96f;
@@ -899,7 +1032,8 @@ public final class DogfightView extends SurfaceView implements SurfaceHolder.Cal
             }
             uiPaint.setTextAlign(Paint.Align.LEFT); uiPaint.setTextSize(24f);
             uiPaint.setColor(seatKinds[i].isActive() ? 0xFFFFFFFF : 0x73FFFFFF);
-            c.drawText(seatKinds[i].label(i + 1), left + (model.teamPlay ? 174 : 122), rowY - rowH * 0.05f, uiPaint);
+            int padNum = (seatKinds[i] == SeatKind.CONTROLLER) ? padSlotNumber(seatDeviceIds[i]) : (i + 1);
+            c.drawText(seatKinds[i].label(padNum), left + (model.teamPlay ? 174 : 122), rowY - rowH * 0.05f, uiPaint);
             if (sessionWins[i] > 0) {
                 uiPaint.setTextAlign(Paint.Align.RIGHT); uiPaint.setColor(0xFFFFFF00);
                 c.drawText("W:" + sessionWins[i], left + pw - 40, rowY - rowH * 0.05f, uiPaint);

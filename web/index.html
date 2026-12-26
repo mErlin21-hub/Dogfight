@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dogfight Arena — Classic Biplane Combat</title>
+  <meta name="description" content="Play Dogfight Arena in your browser: 1–4 player local biplane dogfighting with AI bots, 2v2 teams, dynamic wind, barrage balloons, and full gamepad support.">
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <main id="stage" class="stage">
+    <h1 class="visually-hidden">Dogfight Arena</h1>
+
+    <div id="toolbar" class="toolbar" role="toolbar" aria-label="Game controls">
+      <button id="btn-mute" type="button" class="tool-btn" aria-pressed="false" aria-label="Mute audio">
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18">
+          <path fill="currentColor" d="M4 9v6h4l5 4V5L8 9H4zm11.5 3a3.5 3.5 0 0 0-2-3.16v6.32a3.5 3.5 0 0 0 2-3.16zm2.5 0a6 6 0 0 1-3.5 5.45v-1.7a4.5 4.5 0 0 0 0-7.5v-1.7A6 6 0 0 1 18 12z"/>
+        </svg>
+        <span class="btn-label">Sound</span>
+      </button>
+
+      <button id="btn-pause" type="button" class="tool-btn" aria-label="Pause or resume game">
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18">
+          <path fill="currentColor" d="M7 5h4v14H7zm6 0h4v14h-4z"/>
+        </svg>
+        <span class="btn-label">Pause</span>
+      </button>
+
+      <button id="btn-controls" type="button" class="tool-btn" aria-label="Show controls">
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18">
+          <path fill="currentColor" d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm1 15h-2v-2h2zm2.07-7.75-.9.92A3.4 3.4 0 0 0 13 13h-2v-.5a4.4 4.4 0 0 1 1.17-2.83l1.24-1.26a2 2 0 1 0-3.41-1.41H8a4 4 0 1 1 7.07 2.25z"/>
+        </svg>
+        <span class="btn-label">Keys</span>
+      </button>
+
+      <button id="btn-fullscreen" type="button" class="tool-btn" aria-label="Toggle fullscreen">
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18">
+          <path fill="currentColor" d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/>
+        </svg>
+        <span class="btn-label">Full</span>
+      </button>
+    </div>
+
+    <div class="canvas-frame">
+      <canvas id="game-canvas" width="1280" height="720" tabindex="0" aria-label="Dogfight Arena game canvas. Click or press Enter to start."></canvas>
+    </div>
+
+    <div id="announcer" class="visually-hidden" aria-live="polite"></div>
+  </main>
+
+  <dialog id="controls-dialog" class="controls-dialog" closedby="any" aria-labelledby="controls-title">
+    <div class="dialog-header">
+      <h2 id="controls-title">Controls &amp; Shortcuts</h2>
+      <form method="dialog">
+        <button type="submit" class="dialog-close" aria-label="Close controls">Close</button>
+      </form>
+    </div>
+
+    <section class="dialog-section">
+      <h3>Keyboard Pilots (3 Keys Each)</h3>
+      <table class="controls-table">
+        <thead>
+          <tr>
+            <th scope="col">Pilot</th>
+            <th scope="col">Steer Left / Right</th>
+            <th scope="col">Thrust &amp; Fire</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row" class="p1">P1 Blue</th><td><kbd>A</kbd> / <kbd>D</kbd></td><td><kbd>W</kbd></td></tr>
+          <tr><th scope="row" class="p2">P2 Orange</th><td><kbd>←</kbd> / <kbd>→</kbd></td><td><kbd>↑</kbd></td></tr>
+          <tr><th scope="row" class="p3">P3 Green</th><td><kbd>J</kbd> / <kbd>L</kbd></td><td><kbd>I</kbd></td></tr>
+          <tr><th scope="row" class="p4">P4 Purple</th><td><kbd>F</kbd> / <kbd>H</kbd></td><td><kbd>T</kbd></td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="dialog-section">
+      <h3>Gamepads (Up to 4 Players)</h3>
+      <p>Connect any Bluetooth or USB controller and press <kbd>A</kbd> / <kbd>Cross</kbd> in the lobby to join. Steer with Left Stick or D-Pad; hold <kbd>A</kbd> / <kbd>Cross</kbd> / <kbd>R2</kbd> / <kbd>RT</kbd> for thrust &amp; fire; press <kbd>Start</kbd> / <kbd>Options</kbd> to pause.</p>
+    </section>
+
+    <section class="dialog-section">
+      <h3>Lobby &amp; Match Shortcuts</h3>
+      <ul class="shortcut-list">
+        <li><kbd>1</kbd>–<kbd>4</kbd> Cycle pilot seats</li>
+        <li><kbd>M</kbd> Victory Mode</li>
+        <li><kbd>B</kbd> Arena Map (Airfield, Canyon, Carrier)</li>
+        <li><kbd>G</kbd> Balloons &amp; Zeppelins (+1 life / 5 pts)</li>
+        <li><kbd>N</kbd> Rules (Standard, Sudden Death, Dynamic Wind)</li>
+        <li><kbd>T</kbd> Toggle 2v2 Team Mode</li>
+        <li><kbd>V</kbd> Sky Theme</li>
+        <li><kbd>Space</kbd> / <kbd>Enter</kbd> Start match</li>
+        <li><kbd>P</kbd> / <kbd>Esc</kbd> Pause or return to lobby</li>
+      </ul>
+    </section>
+  </dialog>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
