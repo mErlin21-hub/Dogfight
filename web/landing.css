@@ -285,6 +285,40 @@ a {
   max-inline-size: 62ch;
 }
 
+.video-frame {
+  max-inline-size: 980px;
+  margin-inline: auto;
+  border-radius: 16px;
+  overflow: clip;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.6);
+  background: #000;
+}
+
+.video-frame iframe {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+  aspect-ratio: 16 / 9;
+  border: 0;
+}
+
+.video-caption {
+  margin: 0.8rem 0 0;
+  text-align: center;
+  font-size: 0.9rem;
+}
+
+.video-caption a {
+  color: var(--gold);
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.video-caption a:hover {
+  text-decoration: underline;
+}
+
 .gallery-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr));

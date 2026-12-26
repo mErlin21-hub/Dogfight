@@ -1,8 +1,8 @@
 # Dogfight Arena
 
-![Dogfight Arena — Classic Airfield](web/screenshots/01-airfield-dogfight.png)
+[![Dogfight Arena — Watch Official Trailer](web/screenshots/01-airfield-dogfight.png)](https://youtu.be/YRV9LZmajlQ)
 
-**[▶ Play Live in Your Browser](https://merlin21-hub.github.io/Dogfight/)** · [Play on itch.io](https://rvandlik.itch.io/dogfight-arena) · [Direct Fullscreen Link](https://merlin21-hub.github.io/Dogfight/play.html)
+**[▶ Play Live in Your Browser](https://merlin21-hub.github.io/Dogfight/)** · [Play on itch.io](https://rvandlik.itch.io/dogfight-arena) · [Watch Trailer](https://youtu.be/YRV9LZmajlQ) · [Direct Fullscreen Link](https://merlin21-hub.github.io/Dogfight/play.html)
 
 Clean-room remake of the classic 1994 local multiplayer biplane combat game *Dogfight Simulator v1.2b* by Dan Rhodes — rebuilt from scratch with crisp vector graphics, exact 50 Hz fixed-point flight physics, stereo retro audio, and full gamepad support across **Web**, **macOS**, and **Google TV / Android TV**.
 
@@ -46,6 +46,7 @@ Each pilot uses only **3 keys** — or plug in up to 4 Bluetooth/USB controllers
 | **Web Browser** | [`tools/build_web.sh`](tools/build_web.sh) | Builds `dist/web/` for GitHub Pages and `dist/DogfightArena-Web-itch.zip` for itch.io (both auto-deployed via `.github/workflows/deploy-pages.yml` using `butler push`), plus `630×500` cover & `960×240` banner art. |
 | **macOS App** | [`tools/build_macos_app.sh`](tools/build_macos_app.sh) | Builds and ad-hoc signs `/Applications/Dogfight Arena.app` (Swift AppKit, 120 Hz ProMotion interpolation, `AVAudioEngine`, `GCController` hot-plug) + portable ZIP in `dist/`. |
 | **Google TV / Android TV** | [`tools/build_android_tv.sh`](tools/build_android_tv.sh) | Zero-Gradle Java `SurfaceView` + GPU `lockHardwareCanvas()` + `SoundPool` APK (`dist/DogfightArena-TV.apk`) with TV remote fallback & DualSense `Generic.kl` remapping. Pass `--deploy <ip:port>` to install via `adb`. |
+| **Trailer & Animated Cover** | [`tools/build_trailer.sh`](tools/build_trailer.sh) | Native macOS `AVFoundation` renderer (`DogfightTrailerRenderer`) producing `dist/DogfightArena-Trailer-1080p60.mp4` (36 s, 60 fps H.264 + stereo AAC) and `dist/DogfightArena-Cover-Animated.gif` (`630×500`). |
 
 ## Clean-Room Notice
 

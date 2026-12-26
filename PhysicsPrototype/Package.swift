@@ -22,6 +22,10 @@ let package = Package(
         .executable(
             name: "DogfightMacShell",
             targets: ["DogfightMacShell"]
+        ),
+        .executable(
+            name: "DogfightTrailerRenderer",
+            targets: ["DogfightTrailerRenderer"]
         )
     ],
     targets: [
@@ -41,6 +45,10 @@ let package = Package(
             dependencies: ["DogfightPhysics"],
             resources: [.process("Resources")],
             swiftSettings: [.unsafeFlags(["-parse-as-library"])]
+        ),
+        .executableTarget(
+            name: "DogfightTrailerRenderer",
+            dependencies: ["DogfightPhysics"]
         ),
         .testTarget(
             name: "DogfightPhysicsTests",
