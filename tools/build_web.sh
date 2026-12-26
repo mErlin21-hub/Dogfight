@@ -8,6 +8,7 @@ OUT_DIR="$ROOT_DIR/dist/web"
 ITCH_STAGE="$ROOT_DIR/dist/itch-stage"
 ZIP_OUT="$ROOT_DIR/dist/DogfightArena-Web-itch.zip"
 COVER_OUT="$ROOT_DIR/dist/itch-cover-630x500.png"
+BANNER_OUT="$ROOT_DIR/dist/itch-banner-960x240.png"
 
 rm -rf "$OUT_DIR" "$ITCH_STAGE" "$ZIP_OUT"
 mkdir -p "$OUT_DIR/audio" "$ITCH_STAGE/audio" "$ITCH_STAGE/src"
@@ -28,7 +29,7 @@ cp "$AUDIO_SRC/"*.wav "$ITCH_STAGE/audio/"
 rm -rf "$ITCH_STAGE"
 
 if [ "$(uname -s)" = "Darwin" ] && [ -x "$ROOT_DIR/tools/generate_itch_cover.swift" ]; then
-  swift "$ROOT_DIR/tools/generate_itch_cover.swift" "$COVER_OUT"
+  swift "$ROOT_DIR/tools/generate_itch_cover.swift" "$COVER_OUT" "$BANNER_OUT"
 fi
 
 echo "Built GitHub Pages bundle: $OUT_DIR"

@@ -12,7 +12,7 @@ This plan incorporates all collected findings, including live vAmiga runtime val
 | Sprint 4: Gameplay & Polish Pass | ✅ Complete (v0.5.3) — smooth high-altitude randomized AI Bot pilots (turn-lock, shallow climbs, zoom maneuvers, recovery shots), 2v2 Team Mode, crisp vector biplanes, persistent preferences, app icon & `/Applications` install |
 | Sprint 5: Modes, Maps & 120 Hz | ✅ Complete (v0.6.1) — bot difficulty tiers (`EASY`/`NORMAL`/`ACE`), 120 Hz ProMotion frame interpolation, collidable Balloons & Zeppelins option (`G`: `+1 LIFE / 5 PTS` in FFA & 2v2), and 3 symmetric Arena Maps (`Airfield`, `Canyon`, `Carrier`) |
 | Sprint 6: Google TV / Android TV Edition | ✅ Complete (v0.7.0 + DualSense/ANR fix in v0.8.0) — native Java `SurfaceView` + `SoundPool` port with full parity, Leanback banner/icon, DualSense `Generic.kl` remapping, lock-free input queue, cached gamepad detection, and GPU `lockHardwareCanvas()` rendering on Philips Google TV `<tv-ip>` |
-| Sprint 7: HTML5 Web Edition (GitHub Pages & itch.io) | ✅ Complete (v0.9.0) — zero-dependency ES module port with Canvas 2D vector renderer, Web Audio mixer, 4-player keyboard/gamepad support, public GitHub Pages landing page + 4 `1280×720` screenshots, CI auto-deploy, iframe-clean `dist/DogfightArena-Web-itch.zip`, and `630×500` cover art |
+| Sprint 7: HTML5 Web Edition (GitHub Pages & itch.io) | ✅ Complete (v0.9.1) — zero-dependency ES module port with Canvas 2D vector renderer, Web Audio mixer, 4-player keyboard/gamepad support, public GitHub Pages landing page + 4 `1280×720` screenshots, automated GitHub Pages + itch.io `butler` CI deploy, iframe-clean `dist/DogfightArena-Web-itch.zip`, `630×500` cover, and `960×240` banner art |
 
 ## Why emulator runtime matters
 

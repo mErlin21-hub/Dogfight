@@ -1,9 +1,10 @@
-name: Deploy Web Edition to GitHub Pages
+name: Deploy Web Edition to GitHub Pages & itch.io
 
 on:
   push:
     branches: [main]
     paths:
+      - 'VERSION'
       - 'web/**'
       - 'tools/build_web.sh'
       - 'PhysicsPrototype/Sources/DogfightMacShell/Resources/Audio/**'
@@ -43,3 +44,26 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+
+  deploy-itch:
+    needs: deploy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build itch.io HTML5 bundle
+        run: bash ./tools/build_web.sh
+
+      - name: Push HTML5 bundle to itch.io
+        env:
+          BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+        run: |
+          if [ -z "$BUTLER_API_KEY" ]; then
+            echo "BUTLER_API_KEY secret not set; skipping itch.io push."
+            exit 0
+          fi
+          curl -fsSL -o butler.zip https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default
+          unzip -q butler.zip -d butler-bin
+          chmod +x butler-bin/butler
+          ./butler-bin/butler push dist/DogfightArena-Web-itch.zip rvandlik/dogfight-arena:html5 --userversion "$(cat VERSION)"
