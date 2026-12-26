@@ -1,41 +1,66 @@
 # Dogfight Arena
 
-Clean-room remake of the Dogfight-style local multiplayer biplane combat brief.
+![Dogfight Arena — Classic Airfield](web/screenshots/01-airfield-dogfight.png)
 
-## Current state
+**[▶ Play Live in Your Browser](https://merlin21-hub.github.io/Dogfight/)** · [Direct Fullscreen Link](https://merlin21-hub.github.io/Dogfight/play.html)
 
-- Reference ADF unpacked and mined for tuning clues.
-- Playable macOS original-parity prototype lives in `PhysicsPrototype/`.
-- The recovered 50 Hz runway, flight, recovery, projectile, explosion, life, and match flow is integrated with keyboard and game-controller seat assignment.
-- Original-flight projectiles follow recovered `0x00c4f710`/`0x00c4fc94` rules: unshifted `0x00C0` nose offset, non-wrapping edge cleanup on the `336 × 256` Bitplane-5 coordinate space (`0xA780 × 0x6F80`). Legacy bullets retain finite travel range and vertical-edge cleanup.
-- Bitplane-5 collision layout is recovered (`CLXCON = 0x0410`): the three hangars are solid obstacles during gameplay, while hills, stars, and drifting clouds are non-colliding.
-- Runway departure speed and fullscreen input timing are normalized so resizing or waiting cannot grant a persistent speed advantage.
-- Airborne planes collide with each other, destroying both without awarding a kill score; runway overlap remains safe.
-- Headless 4-player stress tests cover match stability to conclusion, run-to-run determinism, and safe-distance air respawns; legacy respawns now stay above terrain so bullets cannot vanish on spawn.
-- The Mac shell opens on a clean-room Amiga-inspired title screen crediting Dan Rhodes and the 1994 original before pilot assignment.
-- The Mac shell uses a single local `NSEvent` keyboard monitor, a 60 Hz `MainActor.assumeIsolated` tick with single-publish `frameTick`, and in-place `restart()` (no leaked `AVAudioEngine` instances or responder-chain churn across matches).
-- Sprint 3 is signed off: the Mac shell adds live `GCController` connect/disconnect + press-`A`-to-join support, 3-key keyboard layouts (`A/D/W`, `←/→/↑`, `J/L/I`, `F/H/T`), Mac-friendly lobby controls (`1`–`4`, `Space`/`Return`, clickable rows), forgiving hangar hitboxes with upgraded corrugated hangars, and bidirectional **Dynamic Wind** (`-110…+110` units/tick with bullet drift, live gauge, bidirectional windsock, and synced clouds/streaks).
-- Sprint 4 (v0.5.0–v0.5.3) adds deterministic physics-aware **AI Bot** pilots (smooth high-altitude play, stall-recovery opportunistic fire, solo/mixed/4-bot demos), **2v2 Team Mode** (`T` in lobby: Blue+Green vs Orange+Purple with friendly-fire/collision protection and combined team scoring/lives), crisp resolution-independent **vector biplanes** (`VectorPlaneRenderer` with spinning/stopped prop tells and team stripes), and persistent `UserDefaults` preferences (`ShellPreferences`).
-- Sprint 5 (v0.6.1) adds **Bot Difficulty Tiers** (`EASY`, `NORMAL`, `ACE`), **120 Hz ProMotion frame interpolation** over the exact 50 Hz simulation, a **Balloons & Zeppelins** option toggle (`G` in lobby — works in all normal FFA & 2v2 Team modes, collidable hazards, 5 pts = `+1 LIFE`), and **3 symmetric Arena Maps** (`B` in lobby: Classic Airfield, Twin Peaks Canyon, Open Sea Carrier).
-- Sprint 6 (v0.7.0) adds a native **Google TV / Android TV edition** (`AndroidTV/`, `com.cleanroom.dogfighttv`) with full v0.6.1 parity: zero-Gradle Java `SurfaceView` renderer, `SoundPool` audio with all 14 clean-room WAVs and stereo-panned speed-pitched engine loops, Leanback banner/icon, TV remote fallback + up to 4 hot-plugged gamepads, deployed and verified on Philips Google TV. Includes DualSense `Generic.kl` remapping, lock-free input queue, cached gamepad detection, and GPU `lockHardwareCanvas()` rendering (zero ANRs).
-- Sprint 7 (v0.8.0) adds a zero-dependency **HTML5 Web Edition** (`web/`) with full feature parity: 50 Hz fixed-step physics + smooth frame interpolation, Web Audio mixer with all 14 clean-room WAVs, keyboard/mouse/4-gamepad controls, accessible `<dialog>` controls guide, `localStorage` preferences, automatic **GitHub Pages** deployment (`https://merlin21-hub.github.io/Dogfight/`), and **itch.io** ZIP + cover art packaging.
-- The Mac shell uses a clean-room 26-band copper sky palette with 4 selectable Sky Themes (`V`: Classic Cobalt, Sunset Ace, Storm Front with lightning silhouettes, Night Patrol with glowing tracers & lit hangars), 3 Rules twists (`N`: Standard, Sudden Death 1-life, Dynamic Wind), flight juice (spinning/stopped prop tell, stall puffs, wingtip contrails, cloud-exit wakes, muzzle flashes, debris, micro screen-shake), all four transparent RGBA plane sprites (`plane_0..3.png`), `$000`/`$fe0`/`$f10` explosion flash, `;; PAUSED ;;` / `GAME OVER` overlays with post-match awards and persistent session wins, and a pre-match Mode selector (`M`).
-- Bundled clean-room 16-bit 22,050 Hz mono effects match recovered Paula sample durations (the original samples are not distributed), driven by a stereo-panned polyphonic `AVAudioEngine` mixer with 4 distinct speed-pitched engine timbres (`dfx_engine_0..3.wav`, `0x27c - (speed >> 1)`), hangar-clang / mid-air-crunch / last-life stings, winner fanfare (`0x00c4f584`), and a toolbar Mute toggle.
-- Engine loops cut silent during prelaunch, stall recovery, crash, and pause; a short generated engine-catch cue confirms returning to normal flight.
-- `tools/build_macos_app.sh` installs a single ad-hoc signed `/Applications/Dogfight Arena.app` (with a custom clean-room icon) and writes a portable versioned ZIP to `dist/`.
-- `tools/build_android_tv.sh` builds and signs `dist/DogfightArena-TV.apk` without Gradle (with optional `--deploy <ip:port>` for `adb install`).
-- `tools/build_web.sh` builds `dist/web/` for GitHub Pages (auto-deployed via `.github/workflows/deploy-pages.yml`), `dist/DogfightArena-Web-itch.zip` (ready for itch.io upload), and `dist/itch-cover-630x500.png`.
-- Repository commit policy now requires documentation updates and a `VERSION` bump on every commit.
+Clean-room remake of the classic 1994 local multiplayer biplane combat game *Dogfight Simulator v1.2b* by Dan Rhodes — rebuilt from scratch with crisp vector graphics, exact 50 Hz fixed-point flight physics, stereo retro audio, and full gamepad support across **Web**, **macOS**, and **Google TV / Android TV**.
 
-## Key entry points
+## Screenshots
 
+| Classic Airfield (Classic Cobalt) | Twin Peaks Canyon (Balloons & Zeppelin) |
+| :---: | :---: |
+| ![Classic Airfield](web/screenshots/01-airfield-dogfight.png) | ![Twin Peaks Canyon with Balloons and Armored Zeppelin](web/screenshots/02-canyon-balloons.png) |
+| **Open Sea Carrier (Night Patrol · 2v2 · Dynamic Wind)** | **Pilot Assignment Lobby** |
+| ![Open Sea Carrier at Night](web/screenshots/03-carrier-night.png) | ![Pilot Assignment Lobby](web/screenshots/04-lobby-setup.png) |
+
+## Features
+
+- **1–4 Players Locally** — Mix keyboard pilots, up to 4 USB/Bluetooth gamepads (hot-plug + press `A` to join), and AI bots in any combination.
+- **Authentic 50 Hz Fixed-Point Physics** — Recovered runway acceleration (`+0x0005`), climb-induced stalls, nose-down recovery dives (`vy += 1`, bucket `9`), 2-bullet discipline, forgiving hangar hitboxes, and smooth 60/120 Hz interpolated rendering.
+- **3 Symmetric Arena Maps** — *Classic Airfield* (corrugated hangars), *Twin Peaks Canyon* (equal flat-topped mesas), and *Open Sea Carrier* (open steel deck with non-colliding radar control island).
+- **Smart AI Bots (`EASY` / `NORMAL` / `ACE`)** — Smooth turn-lock steering, shallow zero-drag climbs, high-altitude zooms, CPA plane + balloon avoidance, and opportunistic stall-recovery fire.
+- **2v2 Team Mode** — Blue + Green vs. Orange + Purple with friendly-fire/collision protection and combined scoring.
+- **Barrage Balloons & 3-HP Armored Zeppelins** — Optional toggle (`G`) available in every normal FFA & 2v2 match: dodge collidable hazards or shoot them down for **+1 extra life every 5 points**.
+- **Dynamic Crosswind & 4 Copper Sky Themes** — Gradual bidirectional wind (`-110…+110` units/tick) pushing planes, bullets, clouds, streaks, and the animated windsock across *Classic Cobalt*, *Sunset Ace*, *Storm Front* (with lightning silhouettes), and *Night Patrol* (glowing tracers).
+- **Stereo Clean-Room Audio** — 14 bundled 16-bit 22,050 Hz WAVs with stereo panning, 4 distinct speed-pitched engine loops (`0x27c - (speed >> 1)`), hangar-clang / mid-air-crunch / last-life stings, and winner fanfare.
+
+## Controls
+
+Each pilot uses only **3 keys** — or plug in up to 4 Bluetooth/USB controllers and press **A / Cross** in the lobby to join.
+
+| Pilot | Steer Left / Right | Thrust & Fire |
+| :--- | :--- | :--- |
+| **P1 Blue** | `A` / `D` | `W` |
+| **P2 Orange** | `←` / `→` | `↑` |
+| **P3 Green** | `J` / `L` | `I` |
+| **P4 Purple** | `F` / `H` | `T` |
+
+- **Gamepads:** Left Stick or D-Pad to steer · `A` / `Cross` / `R2` / `RT` for thrust & fire · `Start` / `Options` to pause.
+- **Lobby Shortcuts:** `1`–`4` Cycle pilots · `M` Mode · `B` Map · `G` Balloons & Zeppelins · `N` Rules · `T` 2v2 Teams · `V` Sky Theme · `Space` / `Enter` Start · `P` / `Esc` Pause or return to lobby.
+
+## Platforms & Build Scripts
+
+| Platform | Entry Point | Notes |
+| :--- | :--- | :--- |
+| **Web Browser** | [`tools/build_web.sh`](tools/build_web.sh) | Builds `dist/web/` for GitHub Pages (auto-deployed via `.github/workflows/deploy-pages.yml`), `dist/DogfightArena-Web-itch.zip` (iframe-ready), and `dist/itch-cover-630x500.png`. |
+| **macOS App** | [`tools/build_macos_app.sh`](tools/build_macos_app.sh) | Builds and ad-hoc signs `/Applications/Dogfight Arena.app` (Swift AppKit, 120 Hz ProMotion interpolation, `AVAudioEngine`, `GCController` hot-plug) + portable ZIP in `dist/`. |
+| **Google TV / Android TV** | [`tools/build_android_tv.sh`](tools/build_android_tv.sh) | Zero-Gradle Java `SurfaceView` + GPU `lockHardwareCanvas()` + `SoundPool` APK (`dist/DogfightArena-TV.apk`) with TV remote fallback & DualSense `Generic.kl` remapping. Pass `--deploy <ip:port>` to install via `adb`. |
+
+## Clean-Room Notice
+
+This repository contains **no** copyrighted game binaries, ADF images, original sprites, or original Paula audio samples. All graphics and WAV sound effects are regenerated clean-room assets (see [`tools/generate_cleanroom_assets.py`](tools/generate_cleanroom_assets.py)). Local reverse-engineering binaries live exclusively in gitignored `local-reference/`.
+
+Inspired by Dan Rhodes's 1994 Amiga classic *Dogfight Simulator v1.2b*.
+
+## Key Entry Points
+
+- `web/` for the zero-dependency HTML5 Web Edition and GitHub Pages landing page.
+- `PhysicsPrototype/` for the Swift physics engine, headless stress tests, and native macOS shell.
+- `AndroidTV/` for the native Google TV / Android TV edition.
 - `dogfight-remake-brief.md` for the original brief.
-- `dogfight-phase0-findings.md` for Phase 0 reverse-engineering notes.
-- `dogfight-original-parity-spec.md` for the current original-behavior parity target.
-- `reverse-engineering/README.md` for preserved runtime dumps, disassembly notes, and reproduction steps.
-- `reverse-engineering/runtime-functions.md` for address-by-address pseudo-code used to translate original runtime behavior into Swift.
-- `reverse-engineering/reference-assets.md` for local-only original sound/screenshot reference extraction.
-- `tools/generate_cleanroom_assets.py` for regenerated, bundled replacement SFX used by the Mac shell.
-- `dogfight-sprint-plan.md` for revised sprint tickets and emulator measurement protocol.
-- `emulator-observation-log.md` for capturing vAmiga runtime measurements.
-- `PhysicsPrototype/README.md` for the physics prototype run instructions.
+- `dogfight-original-parity-spec.md` for the recovered 1994 behavior specification.
+- `dogfight-sprint-plan.md` for sprint history and validation notes.
+- `reverse-engineering/README.md` for preserved analysis notes and reproduction steps.
+- `emulator-observation-log.md` for vAmiga/FS-UAE runtime measurements.
+- Repository commit policy requires documentation updates and a `VERSION` bump on every commit.

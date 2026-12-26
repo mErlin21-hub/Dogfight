@@ -107,6 +107,7 @@ const stageEl = document.getElementById('stage');
 const canvas = document.getElementById('game-canvas');
 const ctx = canvas.getContext('2d', { alpha: false });
 const toolbarEl = document.getElementById('toolbar');
+const btnHome = document.getElementById('btn-home');
 const btnMute = document.getElementById('btn-mute');
 const btnPause = document.getElementById('btn-pause');
 const btnControls = document.getElementById('btn-controls');
@@ -128,6 +129,7 @@ reducedMotionQuery.addEventListener?.('change', (ev) => {
 
 let screen = 'TITLE'; // 'TITLE' | 'LOBBY' | 'PLAYING'
 let paused = false;
+let demoFrozen = false;
 let skyTheme = SKY_THEMES[0];
 let arenaMap = ArenaMap.AIRFIELD;
 let seatKinds = [SeatKind.KEYS, SeatKind.BOT_NORMAL, SeatKind.OUT, SeatKind.OUT];
@@ -641,7 +643,7 @@ function stepSimulation() {
 
 function stepFrame(dt) {
   pollGamepads();
-  if (paused) {
+  if (paused || demoFrozen) {
     sound.silenceEngines();
     return;
   }
@@ -656,7 +658,7 @@ function stepFrame(dt) {
   pulsePhase += dt;
   effects.step(dt, skyTheme, windNorm, reducedMotion);
 
-  if (screen === 'PLAYING' && model.phase === MatchPhase.RUNNING) {
+  if (screen === 'PLAYING' && model.phase === MatchPhase.RUNNING && !demoFrozen) {
     simAcc += dt;
     let steps = 0;
     while (simAcc >= FIXED_STEP && steps < 6) {
@@ -1420,11 +1422,79 @@ if (typeof ResizeObserver === 'function') {
   window.addEventListener('resize', resizeCanvas);
 }
 
+if (btnHome) {
+  const showHome =
+    window.self === window.top && window.location.pathname.endsWith('/play.html');
+  btnHome.hidden = !showHome;
+}
+
+// URL presets for shareable arena links and demo views
+function applyQueryPresets() {
+  const params = new URLSearchParams(window.location.search);
+  const mapParam = params.get('map')?.toLowerCase();
+  if (mapParam === 'canyon') arenaMap = ArenaMap.CANYON;
+  else if (mapParam === 'carrier') arenaMap = ArenaMap.CARRIER;
+  else if (mapParam === 'airfield') arenaMap = ArenaMap.AIRFIELD;
+
+  const skyParam = params.get('sky')?.toLowerCase();
+  if (skyParam === 'sunset') skyTheme = findSkyTheme('SUNSET_ACE');
+  else if (skyParam === 'storm') skyTheme = findSkyTheme('STORM_FRONT');
+  else if (skyParam === 'night') skyTheme = findSkyTheme('NIGHT_PATROL');
+  else if (skyParam === 'cobalt') skyTheme = findSkyTheme('CLASSIC_COBALT');
+
+  if (params.get('balloons') === '1') model.balloonsEnabled = true;
+  else if (params.get('balloons') === '0') model.balloonsEnabled = false;
+
+  if (params.get('teams') === '1') model.teamPlay = true;
+  else if (params.get('teams') === '0') model.teamPlay = false;
+
+  if (params.get('wind') === '1') model.arenaTwist = ArenaTwist.DYNAMIC_WIND;
+  else if (params.get('wind') === '0') model.arenaTwist = ArenaTwist.STANDARD;
+
+  model.resetMatch(arenaMap);
+
+  const demoRaw = params.get('demo');
+  if (demoRaw !== null) {
+    const ticks = Math.max(0, Math.min(2000, parseInt(demoRaw, 10) || 0));
+    seatKinds = [SeatKind.BOT_ACE, SeatKind.BOT_NORMAL, SeatKind.BOT_NORMAL, SeatKind.BOT_EASY];
+    syncSeatActive();
+    effects.reset();
+    const seed = 0x2026cafe;
+    botPilot.reset(seed);
+    simTick = 0;
+    simAcc = 0;
+    model.startMatch(arenaMap, seed);
+    prevPlanes = model.snapshotPlanes();
+    screen = 'PLAYING';
+    paused = false;
+
+    for (let i = 0; i < ticks; i++) {
+      stepSimulation();
+      effects.step(FIXED_STEP, skyTheme, currentWindNorm(), reducedMotion);
+      const baseDir = model.arenaTwist === ArenaTwist.DYNAMIC_WIND ? currentWindNorm() * 3.8 : -1.0;
+      for (const cl of clouds) {
+        cl.x += cl.speed * skyTheme.cloudSpeedMult * baseDir * FIXED_STEP;
+        if (cl.x < -0.15) cl.x += 1.3;
+        if (cl.x > 1.15) cl.x -= 1.3;
+      }
+      pulsePhase += FIXED_STEP;
+      if (model.phase !== MatchPhase.RUNNING) break;
+    }
+    if (params.get('freeze') === '1') demoFrozen = true;
+    return;
+  }
+
+  if (params.get('screen') === 'lobby') {
+    screen = 'LOBBY';
+  }
+}
+
 // Boot
 loadPrefs();
-model.resetMatch(arenaMap);
+applyQueryPresets();
 syncSeatActive();
 refreshConnectedPads();
 syncToolbar();
 resizeCanvas();
 updateLoopState();
+if (demoFrozen) drawFrame();

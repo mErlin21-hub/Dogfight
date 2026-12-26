@@ -4,99 +4,234 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Dogfight Arena — Classic Biplane Combat</title>
-  <meta name="description" content="Play Dogfight Arena in your browser: 1–4 player local biplane dogfighting with AI bots, 2v2 teams, dynamic wind, barrage balloons, and full gamepad support.">
+  <meta name="description" content="Play Dogfight Arena free in your browser: 1–4 player biplane dogfighting with 50 Hz fixed-point physics, AI aces, 2v2 teams, barrage balloons, dynamic wind, and full gamepad support.">
+  <meta property="og:title" content="Dogfight Arena — Classic Biplane Combat">
+  <meta property="og:description" content="Clean-room remake of the 1994 classic. Play 1–4 player biplane dogfighting right in your browser, on macOS, or on Google TV.">
+  <meta property="og:image" content="./screenshots/01-airfield-dogfight.png">
   <link rel="icon" type="image/svg+xml" href="./favicon.svg">
-  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./landing.css">
 </head>
 <body>
-  <main id="stage" class="stage">
-    <h1 class="visually-hidden">Dogfight Arena</h1>
-
-    <div id="toolbar" class="toolbar" role="toolbar" aria-label="Game controls">
-      <button id="btn-mute" type="button" class="tool-btn" aria-pressed="false" aria-label="Mute audio">
-        <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18">
-          <path fill="currentColor" d="M4 9v6h4l5 4V5L8 9H4zm11.5 3a3.5 3.5 0 0 0-2-3.16v6.32a3.5 3.5 0 0 0 2-3.16zm2.5 0a6 6 0 0 1-3.5 5.45v-1.7a4.5 4.5 0 0 0 0-7.5v-1.7A6 6 0 0 1 18 12z"/>
-        </svg>
-        <span class="btn-label">Sound</span>
-      </button>
-
-      <button id="btn-pause" type="button" class="tool-btn" aria-label="Pause or resume game">
-        <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18">
-          <path fill="currentColor" d="M7 5h4v14H7zm6 0h4v14h-4z"/>
-        </svg>
-        <span class="btn-label">Pause</span>
-      </button>
-
-      <button id="btn-controls" type="button" class="tool-btn" aria-label="Show controls">
-        <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18">
-          <path fill="currentColor" d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm1 15h-2v-2h2zm2.07-7.75-.9.92A3.4 3.4 0 0 0 13 13h-2v-.5a4.4 4.4 0 0 1 1.17-2.83l1.24-1.26a2 2 0 1 0-3.41-1.41H8a4 4 0 1 1 7.07 2.25z"/>
-        </svg>
-        <span class="btn-label">Keys</span>
-      </button>
-
-      <button id="btn-fullscreen" type="button" class="tool-btn" aria-label="Toggle fullscreen">
-        <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18">
-          <path fill="currentColor" d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/>
-        </svg>
-        <span class="btn-label">Full</span>
-      </button>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="#top" class="brand">
+        <img src="./favicon.svg" alt="" width="30" height="30">
+        <span class="brand-name">DOGFIGHT ARENA</span>
+      </a>
+      <nav class="site-nav" aria-label="Primary">
+        <ul>
+          <li><a href="#screenshots" class="nav-link">Screenshots</a></li>
+          <li><a href="#features" class="nav-link">Features</a></li>
+          <li><a href="#controls" class="nav-link">Controls</a></li>
+          <li><a href="#platforms" class="nav-link">Platforms</a></li>
+        </ul>
+      </nav>
+      <a href="./play.html" class="btn btn-primary btn-sm">▶ Play Now</a>
     </div>
+  </header>
 
-    <div class="canvas-frame">
-      <canvas id="game-canvas" width="1280" height="720" tabindex="0" aria-label="Dogfight Arena game canvas. Click or press Enter to start."></canvas>
-    </div>
+  <main id="top">
+    <section class="hero container">
+      <span class="eyebrow">1–4 PLAYERS · BROWSER · MAC · GOOGLE TV</span>
+      <h1>Dogfight Arena</h1>
+      <p class="hero-lead">
+        Classic 1994-inspired biplane dogfighting rebuilt from the ground up —
+        exact 50 Hz fixed-point flight physics, smart AI aces, 2v2 teams, collidable
+        barrage balloons, dynamic crosswinds, and up to 4 controllers.
+      </p>
+      <div class="hero-actions">
+        <a href="./play.html" class="btn btn-primary">▶ Play in Browser</a>
+        <a href="https://github.com/mErlin21-hub/Dogfight" class="btn btn-secondary">View on GitHub</a>
+      </div>
+      <ul class="pill-list" aria-label="Key highlights">
+        <li>Zero Install</li>
+        <li>50 Hz Fixed-Point Physics</li>
+        <li>3 Symmetric Maps</li>
+        <li>4 Sky Themes</li>
+        <li>Easy / Normal / Ace Bots</li>
+        <li>Full Gamepad Support</li>
+      </ul>
 
-    <div id="announcer" class="visually-hidden" aria-live="polite"></div>
+      <a href="./play.html" class="hero-showcase" aria-label="Launch Dogfight Arena in browser">
+        <img
+          src="./screenshots/01-airfield-dogfight.png"
+          alt="Four biplanes dogfighting over the Classic Airfield hangars under a copper cobalt sky"
+          width="1280"
+          height="720"
+          fetchpriority="high"
+        >
+        <span class="showcase-badge">▶ Click to Play</span>
+      </a>
+    </section>
+
+    <section id="screenshots" class="section container">
+      <h2>Screenshots</h2>
+      <p class="section-sub">Captured straight from the live HTML5 Web Edition at 1280×720. Click any image to inspect full size.</p>
+      <div class="gallery-grid">
+        <figure class="shot-card">
+          <button type="button" class="shot-trigger" data-caption="Classic Airfield — 4-plane dogfight over corrugated hangars and copper cobalt sky">
+            <img
+              src="./screenshots/01-airfield-dogfight.png"
+              alt="Classic Airfield map with four biplanes trading fire over green terrain and hangars"
+              width="1280"
+              height="720"
+              loading="lazy"
+            >
+          </button>
+          <figcaption><strong>Classic Airfield</strong> — 4-plane dogfight over corrugated hangars and copper cobalt sky.</figcaption>
+        </figure>
+
+        <figure class="shot-card">
+          <button type="button" class="shot-trigger" data-caption="Twin Peaks Canyon — Sunset Ace sky with collidable Barrage Balloons &amp; 3-HP Armored Zeppelin">
+            <img
+              src="./screenshots/02-canyon-balloons.png"
+              alt="Twin Peaks Canyon under a sunset sky with red barrage balloons and an armored zeppelin"
+              width="1280"
+              height="720"
+              loading="lazy"
+            >
+          </button>
+          <figcaption><strong>Twin Peaks Canyon</strong> — Sunset Ace sky with collidable Barrage Balloons &amp; 3-HP Armored Zeppelin.</figcaption>
+        </figure>
+
+        <figure class="shot-card">
+          <button type="button" class="shot-trigger" data-caption="Open Sea Carrier — Night Patrol glowing tracers, animated waves &amp; Dynamic Wind">
+            <img
+              src="./screenshots/03-carrier-night.png"
+              alt="Open Sea Carrier map at night with lit bridge windows, glowing tracers, and dynamic wind streaks"
+              width="1280"
+              height="720"
+              loading="lazy"
+            >
+          </button>
+          <figcaption><strong>Open Sea Carrier</strong> — Night Patrol glowing tracers, ocean waves &amp; Dynamic Wind.</figcaption>
+        </figure>
+
+        <figure class="shot-card">
+          <button type="button" class="shot-trigger" data-caption="Pilot Assignment Lobby — Keyboard, 4 Gamepads, AI Bots (Easy/Normal/Ace), Maps &amp; 2v2 Teams">
+            <img
+              src="./screenshots/04-lobby-setup.png"
+              alt="Pilot Assignment lobby showing player seats, victory mode, map selector, balloons, and 2v2 teams"
+              width="1280"
+              height="720"
+              loading="lazy"
+            >
+          </button>
+          <figcaption><strong>Pilot Assignment Lobby</strong> — Keyboard, 4 Gamepads, AI Bots, Maps &amp; 2v2 Teams.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="features" class="section container">
+      <h2>Built for Couch &amp; Solo Dogfights</h2>
+      <p class="section-sub">Every platform shares the exact same recovered 1994 physics rules, sound palette, and crisp vector rendering.</p>
+      <div class="feature-grid">
+        <article class="feature-card">
+          <h3>Authentic 50 Hz Physics</h3>
+          <p>Runway takeoff acceleration, climb-induced stalls, nose-down recovery dives, two-bullet discipline, and smooth 60/120 Hz interpolated rendering.</p>
+        </article>
+        <article class="feature-card">
+          <h3>3 Symmetric Arena Maps</h3>
+          <p>Fair starts for all 4 pilots across Classic Airfield, Twin Peaks Canyon (equal mesa cover), and Open Sea Carrier (wide-open flight deck with radar island).</p>
+        </article>
+        <article class="feature-card">
+          <h3>Smart AI &amp; 2v2 Teams</h3>
+          <p>Fly solo against Easy, Normal, or Ace pilots that climb for altitude, dodge mid-air collisions, and fire during stall recoveries — or team up 2v2.</p>
+        </article>
+        <article class="feature-card">
+          <h3>Balloons &amp; Zeppelins</h3>
+          <p>Optional toggle in every normal match: dodge collidable Barrage Balloons and 3-HP Armored Zeppelins while earning +1 extra life every 5 points.</p>
+        </article>
+        <article class="feature-card">
+          <h3>4 Copper Skies &amp; Stereo SFX</h3>
+          <p>Classic Cobalt, Sunset Ace, Storm Front (with lightning silhouettes), and Night Patrol (glowing tracers), paired with 4 speed-pitched engine loops.</p>
+        </article>
+        <article class="feature-card">
+          <h3>Dynamic Crosswind &amp; Awards</h3>
+          <p>Gradual bidirectional wind pushes planes, bullets, clouds, and the animated windsock. Matches finish with Top Ace, Sharpshooter, and Kamikaze awards.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="controls" class="section container">
+      <h2>Controls</h2>
+      <p class="section-sub">Only three keys per pilot — or plug in up to four Bluetooth/USB controllers and press A / Cross in the lobby.</p>
+      <div class="controls-grid">
+        <div class="panel">
+          <h3>Keyboard Pilots</h3>
+          <table class="controls-table">
+            <thead>
+              <tr>
+                <th scope="col">Pilot</th>
+                <th scope="col">Steer</th>
+                <th scope="col">Thrust &amp; Fire</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><th scope="row" class="p1">P1 Blue</th><td><kbd>A</kbd> / <kbd>D</kbd></td><td><kbd>W</kbd></td></tr>
+              <tr><th scope="row" class="p2">P2 Orange</th><td><kbd>←</kbd> / <kbd>→</kbd></td><td><kbd>↑</kbd></td></tr>
+              <tr><th scope="row" class="p3">P3 Green</th><td><kbd>J</kbd> / <kbd>L</kbd></td><td><kbd>I</kbd></td></tr>
+              <tr><th scope="row" class="p4">P4 Purple</th><td><kbd>F</kbd> / <kbd>H</kbd></td><td><kbd>T</kbd></td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="panel">
+          <h3>Gamepads &amp; Lobby Shortcuts</h3>
+          <p>Left Stick or D-Pad steers; <kbd>A</kbd> / <kbd>Cross</kbd> / <kbd>R2</kbd> / <kbd>RT</kbd> thrusts and fires; <kbd>Start</kbd> / <kbd>Options</kbd> pauses.</p>
+          <ul class="shortcut-list">
+            <li><kbd>1</kbd>–<kbd>4</kbd> Cycle pilot seats</li>
+            <li><kbd>M</kbd> Mode · <kbd>B</kbd> Map · <kbd>G</kbd> Balloons</li>
+            <li><kbd>N</kbd> Rules · <kbd>T</kbd> 2v2 Teams · <kbd>V</kbd> Sky</li>
+            <li><kbd>Space</kbd> Start · <kbd>P</kbd> Pause · <kbd>Esc</kbd> Lobby</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="platforms" class="section container">
+      <h2>Play Everywhere</h2>
+      <p class="section-sub">One clean-room game across desktop browsers, native macOS, and the living-room TV.</p>
+      <div class="platform-grid">
+        <article class="platform-card">
+          <h3>Web Browser</h3>
+          <p>Runs locally in your browser with zero downloads, stereo Web Audio, and Gamepad API support.</p>
+          <a href="./play.html" class="btn btn-primary btn-sm">▶ Launch Game</a>
+        </article>
+        <article class="platform-card">
+          <h3>macOS Native App</h3>
+          <p>Swift AppKit edition with 120 Hz ProMotion interpolation, AVAudioEngine mixing, and live GCController hot-plug.</p>
+          <code>./tools/build_macos_app.sh</code>
+        </article>
+        <article class="platform-card">
+          <h3>Google TV / Android TV</h3>
+          <p>Zero-Gradle Java APK with GPU-accelerated canvas rendering, SoundPool stereo audio, TV remote fallback, and DualSense support.</p>
+          <code>./tools/build_android_tv.sh</code>
+        </article>
+      </div>
+    </section>
   </main>
 
-  <dialog id="controls-dialog" class="controls-dialog" closedby="any" aria-labelledby="controls-title">
-    <div class="dialog-header">
-      <h2 id="controls-title">Controls &amp; Shortcuts</h2>
+  <footer class="site-footer">
+    <div class="container">
+      <p>
+        <strong>Dogfight Arena</strong> — clean-room remake inspired by Dan Rhodes's 1994 Amiga classic <em>Dogfight Simulator v1.2b</em>.
+        Source code on <a href="https://github.com/mErlin21-hub/Dogfight">GitHub</a> ·
+        <a href="./play.html">Play Now</a>
+      </p>
+    </div>
+  </footer>
+
+  <dialog id="lightbox" class="lightbox" closedby="any" aria-labelledby="lightbox-caption">
+    <div class="lightbox-bar">
+      <p id="lightbox-caption">Screenshot preview</p>
       <form method="dialog">
-        <button type="submit" class="dialog-close" aria-label="Close controls">Close</button>
+        <button type="submit" class="btn btn-secondary btn-sm">Close</button>
       </form>
     </div>
-
-    <section class="dialog-section">
-      <h3>Keyboard Pilots (3 Keys Each)</h3>
-      <table class="controls-table">
-        <thead>
-          <tr>
-            <th scope="col">Pilot</th>
-            <th scope="col">Steer Left / Right</th>
-            <th scope="col">Thrust &amp; Fire</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr><th scope="row" class="p1">P1 Blue</th><td><kbd>A</kbd> / <kbd>D</kbd></td><td><kbd>W</kbd></td></tr>
-          <tr><th scope="row" class="p2">P2 Orange</th><td><kbd>←</kbd> / <kbd>→</kbd></td><td><kbd>↑</kbd></td></tr>
-          <tr><th scope="row" class="p3">P3 Green</th><td><kbd>J</kbd> / <kbd>L</kbd></td><td><kbd>I</kbd></td></tr>
-          <tr><th scope="row" class="p4">P4 Purple</th><td><kbd>F</kbd> / <kbd>H</kbd></td><td><kbd>T</kbd></td></tr>
-        </tbody>
-      </table>
-    </section>
-
-    <section class="dialog-section">
-      <h3>Gamepads (Up to 4 Players)</h3>
-      <p>Connect any Bluetooth or USB controller and press <kbd>A</kbd> / <kbd>Cross</kbd> in the lobby to join. Steer with Left Stick or D-Pad; hold <kbd>A</kbd> / <kbd>Cross</kbd> / <kbd>R2</kbd> / <kbd>RT</kbd> for thrust &amp; fire; press <kbd>Start</kbd> / <kbd>Options</kbd> to pause.</p>
-    </section>
-
-    <section class="dialog-section">
-      <h3>Lobby &amp; Match Shortcuts</h3>
-      <ul class="shortcut-list">
-        <li><kbd>1</kbd>–<kbd>4</kbd> Cycle pilot seats</li>
-        <li><kbd>M</kbd> Victory Mode</li>
-        <li><kbd>B</kbd> Arena Map (Airfield, Canyon, Carrier)</li>
-        <li><kbd>G</kbd> Balloons &amp; Zeppelins (+1 life / 5 pts)</li>
-        <li><kbd>N</kbd> Rules (Standard, Sudden Death, Dynamic Wind)</li>
-        <li><kbd>T</kbd> Toggle 2v2 Team Mode</li>
-        <li><kbd>V</kbd> Sky Theme</li>
-        <li><kbd>Space</kbd> / <kbd>Enter</kbd> Start match</li>
-        <li><kbd>P</kbd> / <kbd>Esc</kbd> Pause or return to lobby</li>
-      </ul>
-    </section>
+    <img id="lightbox-img" src="./screenshots/01-airfield-dogfight.png" alt="" width="1280" height="720">
   </dialog>
 
-  <script type="module" src="./src/main.js"></script>
+  <script type="module" src="./src/landing.js"></script>
 </body>
 </html>

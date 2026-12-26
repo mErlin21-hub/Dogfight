@@ -4,7 +4,7 @@ This folder preserves the useful original-game reverse-engineering artifacts nee
 
 ## Preserved Artifacts
 
-- `runtime/dogfight-runtime-region.bin`: carved live runtime code/data block dumped from FS-UAE after the on-disk loader unpacked and jumped into the real game runtime.
+- `local-reference/dogfight-runtime-region.bin` (gitignored, local-only): carved live runtime code/data block dumped from FS-UAE after the on-disk loader unpacked and jumped into the real game runtime. It is kept locally and intentionally excluded from the public repository.
 - `runtime-disassembly-notes.md`: labeled address map, high-signal disassembly findings, and constants already extracted into the Swift prototype.
 - `../tools/disassemble_runtime.py`: repeatable Capstone-based disassembly helper for the preserved runtime block.
 
