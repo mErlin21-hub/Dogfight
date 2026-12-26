@@ -1,8 +1,8 @@
 # Dogfight Arena
 
-[![Dogfight Arena — Watch Official Trailer](web/screenshots/01-airfield-dogfight.png)](https://youtu.be/YRV9LZmajlQ)
+[![Dogfight Arena — Watch Official Gameplay Trailer on YouTube](web/screenshots/trailer-poster.png)](https://youtu.be/YRV9LZmajlQ)
 
-**[▶ Play Live in Your Browser](https://merlin21-hub.github.io/Dogfight/)** · [Play on itch.io](https://rvandlik.itch.io/dogfight-arena) · [Watch Trailer](https://youtu.be/YRV9LZmajlQ) · [Direct Fullscreen Link](https://merlin21-hub.github.io/Dogfight/play.html)
+**[▶ Play Live in Your Browser](https://merlin21-hub.github.io/Dogfight/)** · [Play on itch.io](https://rvandlik.itch.io/dogfight-arena) · [Watch Official Trailer (1080p 60fps)](https://youtu.be/YRV9LZmajlQ) · [Direct Fullscreen Link](https://merlin21-hub.github.io/Dogfight/play.html)
 
 Clean-room remake of the classic 1994 local multiplayer biplane combat game *Dogfight Simulator v1.2b* by Dan Rhodes — rebuilt from scratch with crisp vector graphics, exact 50 Hz fixed-point flight physics, stereo retro audio, and full gamepad support across **Web**, **macOS**, and **Google TV / Android TV**.
 

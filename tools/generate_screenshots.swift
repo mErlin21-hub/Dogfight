@@ -836,3 +836,103 @@ do {
 
     try savePNG(ctx, "04-lobby-setup.png")
 }
+
+// ---------------------------------------------------------------------------
+// 5. GitHub README Official Trailer Poster (1280x720)
+// ---------------------------------------------------------------------------
+do {
+    let ctx = makeContext()
+    drawSky(ctx, SUNSET_ACE)
+    drawAirfield(ctx, SUNSET_ACE, 0.35)
+
+    // Soft clouds framing the action
+    drawCloud(ctx, 160, 145, 165, 50, SUNSET_ACE.cloudColor)
+    drawCloud(ctx, 1110, 275, 175, 54, SUNSET_ACE.cloudColor)
+    drawCloud(ctx, 520, 120, 145, 44, SUNSET_ACE.cloudColor)
+
+    // Armored Zeppelin & Barrage Balloon
+    drawBalloon(ctx, 945, 165, 1.25, -1, true, 3, 3)
+    drawBalloon(ctx, 220, 290, 1.15, 1, false, 1, 1)
+
+    // Explosion & tracers framing the edges (center left clear for play button)
+    drawExplosion(ctx, 1065, 405, 36, 0xeb472e)
+    drawTracer(ctx, 275, 168, 26, 6, true)
+    drawTracer(ctx, 370, 192, 26, 6, true)
+    drawTracer(ctx, 945, 435, -26, -7, true)
+    drawTracer(ctx, 855, 412, -26, -7, true)
+
+    // Contrails behind lead planes
+    ctx.setFillColor(cgColor(0xffffff, 0.42))
+    for i in 0..<6 {
+        let r: CGFloat = 3.0 + CGFloat(i) * 0.6
+        ctx.fillEllipse(in: CGRect(x: 112 - CGFloat(i) * 16 - r, y: 122 - CGFloat(i) * 4 - r, width: r * 2, height: r * 2))
+    }
+
+    // 4 biplanes framing the edges
+    drawPlane(ctx, 165, 138, 14, 0, 1.35, true, true)       // P1 Blue upper-left
+    drawPlane(ctx, 1090, 470, -166, 1, 1.35, true, true)    // P2 Orange lower-right
+    drawPlane(ctx, 185, 485, -18, 2, 1.3, true, true)       // P3 Green lower-left
+    drawPlane(ctx, 1135, 190, 168, 3, 1.28, true, true)     // P4 Purple upper-right
+
+    // Subtle dark scrim across full frame for crisp poster contrast
+    ctx.setFillColor(cgColor(0x050812, 0.36))
+    ctx.fill(CGRect(x: 0, y: 0, width: WF, height: HF))
+
+    // Stronger dark gradient band at bottom for title/CTA legibility
+    let cs = CGColorSpaceCreateDeviceRGB()
+    let gradColors = [
+        cgColor(0x04060e, 0.0),
+        cgColor(0x04060e, 0.72),
+        cgColor(0x04060e, 0.88),
+    ] as CFArray
+    if let grad = CGGradient(colorsSpace: cs, colors: gradColors, locations: [0.0, 0.62, 1.0]) {
+        ctx.drawLinearGradient(grad, start: CGPoint(x: 0, y: 460), end: CGPoint(x: 0, y: HF), options: [])
+    }
+
+    // Top-center pill
+    let pillText = "OFFICIAL GAMEPLAY TRAILER · 0:36 · 1080p 60 FPS"
+    let pillW: CGFloat = 468
+    let pillH: CGFloat = 38
+    let pillX = (WF - pillW) * 0.5
+    let pillY: CGFloat = 34
+    roundRectPath(ctx, pillX, pillY, pillW, pillH, 19)
+    ctx.setFillColor(cgColor(0x050812, 0.74)); ctx.fillPath()
+    roundRectPath(ctx, pillX, pillY, pillW, pillH, 19)
+    ctx.setStrokeColor(cgColor(0xffffff, 0.38)); ctx.setLineWidth(1.5); ctx.strokePath()
+    drawText(ctx, pillText, WF * 0.5, pillY + pillH * 0.5 + 0.5, size: 15, color: 0xffffff, weight: .bold)
+
+    // Dead-center YouTube-style red Play button (140x96)
+    let btnW: CGFloat = 140
+    let btnH: CGFloat = 96
+    let btnX = (WF - btnW) * 0.5
+    let btnY = (HF - btnH) * 0.5 - 12
+
+    // Soft drop shadow
+    ctx.saveGState()
+    ctx.setShadow(offset: CGSize(width: 0, height: 10), blur: 28, color: cgColor(0x000000, 0.62))
+    roundRectPath(ctx, btnX, btnY, btnW, btnH, 22)
+    ctx.setFillColor(cgColor(0xe62117)); ctx.fillPath()
+    ctx.restoreGState()
+
+    roundRectPath(ctx, btnX, btnY, btnW, btnH, 22)
+    ctx.setStrokeColor(cgColor(0xffffff, 0.28)); ctx.setLineWidth(2.0); ctx.strokePath()
+
+    // Centered white right-pointing triangle (42x48, slightly optically shifted right)
+    let triW: CGFloat = 42
+    let triH: CGFloat = 48
+    let triCX = WF * 0.5 + 4
+    let triCY = btnY + btnH * 0.5
+    ctx.beginPath()
+    ctx.move(to: CGPoint(x: triCX - triW * 0.5, y: triCY - triH * 0.5))
+    ctx.addLine(to: CGPoint(x: triCX + triW * 0.5, y: triCY))
+    ctx.addLine(to: CGPoint(x: triCX - triW * 0.5, y: triCY + triH * 0.5))
+    ctx.closePath()
+    ctx.setFillColor(cgColor(0xffffff)); ctx.fillPath()
+
+    // Bottom-center title & CTA
+    drawText(ctx, "DOGFIGHT ARENA", WF * 0.5 + 2, 608 + 3, size: 54, color: 0x000000, alpha: 0.7, weight: .heavy)
+    drawText(ctx, "DOGFIGHT ARENA", WF * 0.5, 608, size: 54, color: 0xffffff, weight: .heavy)
+    drawText(ctx, "1–4 PLAYER BIPLANE COMBAT · CLICK TO WATCH ON YOUTUBE", WF * 0.5, 660, size: 18, color: 0xffd95a, weight: .bold)
+
+    try savePNG(ctx, "trailer-poster.png")
+}
