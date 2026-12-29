@@ -19,7 +19,8 @@ Clean-room remake of the classic 1994 local multiplayer biplane combat game *Dog
 - **1–4 Players Locally** — Mix keyboard pilots, up to 4 USB/Bluetooth gamepads (hot-plug + press `A` to join), and AI bots in any combination.
 - **Authentic 50 Hz Fixed-Point Physics** — Recovered runway acceleration (`+0x0005`), climb-induced stalls, nose-down recovery dives (`vy += 1`, bucket `9`), 2-bullet discipline, forgiving hangar hitboxes, and smooth 60/120 Hz interpolated rendering.
 - **3 Symmetric Arena Maps** — *Classic Airfield* (corrugated hangars), *Twin Peaks Canyon* (equal flat-topped mesas), and *Open Sea Carrier* (open steel deck with non-colliding radar control island).
-- **Smart AI Bots (`EASY` / `NORMAL` / `ACE`)** — Smooth turn-lock steering, shallow zero-drag climbs, high-altitude zooms, CPA plane + balloon avoidance, and opportunistic stall-recovery fire.
+- **Smart AI Bots (`EASY` / `NORMAL` / `ACE`)** — Smooth turn-lock steering, shallow zero-drag climbs, high-altitude zooms, CPA plane + balloon avoidance, and opportunistic stall-recovery fire. Default solo opponent is `EASY` for newcomers.
+- **Interactive Flight School & Live Flight Coach (Web)** — 30-second 4-step solo tutorial (`F`: Takeoff → Climb & Dive → Stall & Recover → Pop Balloon) with infinite lives, plus toggleable live above-plane hints (`H`) guiding safe liftoff speed and exact nose-down (`↓`) stall recovery keys.
 - **2v2 Team Mode** — Blue + Green vs. Orange + Purple with friendly-fire/collision protection and combined scoring.
 - **Barrage Balloons & 3-HP Armored Zeppelins** — Optional toggle (`G`) available in every normal FFA & 2v2 match: dodge collidable hazards or shoot them down for **+1 extra life every 5 points**.
 - **Dynamic Crosswind & 4 Copper Sky Themes** — Gradual bidirectional wind (`-110…+110` units/tick) pushing planes, bullets, clouds, streaks, and the animated windsock across *Classic Cobalt*, *Sunset Ace*, *Storm Front* (with lightning silhouettes), and *Night Patrol* (glowing tracers).
@@ -37,7 +38,7 @@ Each pilot uses only **3 keys** — or plug in up to 4 Bluetooth/USB controllers
 | **P4 Purple** | `F` / `H` | `T` |
 
 - **Gamepads:** Left Stick or D-Pad to steer · `A` / `Cross` / `R2` / `RT` for thrust & fire · `Start` / `Options` to pause.
-- **Lobby Shortcuts:** `1`–`4` Cycle pilots · `M` Mode · `B` Map · `G` Balloons & Zeppelins · `N` Rules · `T` 2v2 Teams · `V` Sky Theme · `Space` / `Enter` Start · `P` / `Esc` Pause or return to lobby.
+- **Lobby Shortcuts:** `F` Flight School (30s tutorial) · `H` Toggle Flight Coach hints · `1`–`4` Cycle pilots · `M` Mode · `B` Map · `G` Balloons & Zeppelins · `N` Rules · `T` 2v2 Teams · `V` Sky Theme · `Space` / `Enter` Start · `P` / `Esc` Pause or return to lobby.
 
 ## Platforms & Build Scripts
 

@@ -163,6 +163,7 @@ export class CombatAndMatchModel {
     this.arenaTwist = ArenaTwist.STANDARD;
     this.teamPlay = false;
     this.balloonsEnabled = false;
+    this.trainingMode = false;
     this.killLimit = 10;
     this.timeLimit = 180.0;
 
@@ -517,7 +518,26 @@ export class CombatAndMatchModel {
     }
   }
 
+  spawnTrainingBalloon(x, y, vx = 32) {
+    const id = this.#nextBalloonID++;
+    const clampedY = Math.min(820, Math.max(320, y));
+    this.balloons.push({
+      id,
+      x: ((x % ARENA_W) + ARENA_W) % ARENA_W,
+      y: clampedY,
+      vx,
+      vy: 0,
+      radius: 30,
+      hp: 1,
+      maxHP: 1,
+      points: 1,
+      isZeppelin: false,
+      isAlive: true,
+    });
+  }
+
   #checkVictory(res) {
+    if (this.trainingMode) return;
     const activeIDs = [];
     for (let i = 0; i < 4; i++) {
       if (this.seatActive[i]) activeIDs.push(i);

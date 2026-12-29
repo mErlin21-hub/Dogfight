@@ -22,6 +22,12 @@ import {
   teamLabel,
 } from './combatModel.js';
 import { ARENA_MAP_LABELS, ArenaMap, Mode, nextArenaMap } from './flightModel.js';
+import {
+  COACH_TAKEOFF_QUIET_COUNT,
+  FlightSchoolSession,
+  computeFlightCoachHint,
+  getCoachLabels,
+} from './flightSchool.js';
 import { SKY_THEMES, findSkyTheme, nextSkyTheme } from './skyThemes.js';
 import { SoundEngine, panForArenaX } from './soundEngine.js';
 import { PLAYER_PRIMARY, VectorRenderer } from './vectorRenderer.js';
@@ -41,10 +47,10 @@ const SeatKind = Object.freeze({
 });
 
 const KEY_LAYOUTS = [
-  { left: 'KeyA', right: 'KeyD', action: 'KeyW', hint: 'A/D/W' },
-  { left: 'ArrowLeft', right: 'ArrowRight', action: 'ArrowUp', hint: '←/→/↑' },
-  { left: 'KeyJ', right: 'KeyL', action: 'KeyI', hint: 'J/L/I' },
-  { left: 'KeyF', right: 'KeyH', action: 'KeyT', hint: 'F/H/T' },
+  { left: 'KeyA', right: 'KeyD', action: 'KeyW', leftLabel: 'A', rightLabel: 'D', actionLabel: 'W', hint: 'A/D/W' },
+  { left: 'ArrowLeft', right: 'ArrowRight', action: 'ArrowUp', leftLabel: '←', rightLabel: '→', actionLabel: '↑', hint: '←/→/↑' },
+  { left: 'KeyJ', right: 'KeyL', action: 'KeyI', leftLabel: 'J', rightLabel: 'L', actionLabel: 'I', hint: 'J/L/I' },
+  { left: 'KeyF', right: 'KeyH', action: 'KeyT', leftLabel: 'F', rightLabel: 'H', actionLabel: 'T', hint: 'F/H/T' },
 ];
 
 const SCROLL_BLOCK_CODES = new Set([
@@ -120,6 +126,7 @@ const effects = new ArenaEffects();
 const sound = new SoundEngine();
 const model = new CombatAndMatchModel(Date.now() & 0xffffffff);
 const botPilot = new BotPilot(Date.now() & 0xffffffff);
+const flightSchool = new FlightSchoolSession();
 
 const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
 let reducedMotion = reducedMotionQuery.matches;
@@ -132,12 +139,19 @@ let paused = false;
 let demoFrozen = false;
 let skyTheme = SKY_THEMES[0];
 let arenaMap = ArenaMap.AIRFIELD;
-let seatKinds = [SeatKind.KEYS, SeatKind.BOT_NORMAL, SeatKind.OUT, SeatKind.OUT];
+let seatKinds = [SeatKind.KEYS, SeatKind.BOT_EASY, SeatKind.OUT, SeatKind.OUT];
 let seatPadIndex = [-1, -1, -1, -1];
+let flightCoachEnabled = true;
+const coachTakeoffs = [0, 0, 0, 0];
+const coachRecoveryFlash = [0, 0, 0, 0];
 const sessionWins = [0, 0, 0, 0];
-let lobbyFocus = 11;
+let lobbyFocus = 12;
 let hoverRow = -1;
+let hoverTitleBtn = -1;
+let hoverGradBtn = -1;
 const lobbyHitRects = []; // { focus, x, y, w, h }
+const titleHitRects = []; // { id, x, y, w, h }
+const gradHitRects = []; // { id, x, y, w, h }
 
 const pressedKeys = new Set();
 const connectedPadIndices = [];
@@ -183,10 +197,11 @@ function loadPrefs() {
     if (p.sky) skyTheme = findSkyTheme(p.sky);
     if (typeof p.balloons === 'boolean') model.balloonsEnabled = p.balloons;
     if (typeof p.teams === 'boolean') model.teamPlay = p.teams;
+    if (typeof p.coach === 'boolean') flightCoachEnabled = p.coach;
     if (typeof p.muted === 'boolean') sound.setMuted(p.muted);
     if (Array.isArray(p.seats) && p.seats.length === 4) {
       seatKinds = p.seats.map((s, i) => {
-        const def = i === 0 ? SeatKind.KEYS : i === 1 ? SeatKind.BOT_NORMAL : SeatKind.OUT;
+        const def = i === 0 ? SeatKind.KEYS : i === 1 ? SeatKind.BOT_EASY : SeatKind.OUT;
         if (!Object.values(SeatKind).includes(s) || s === SeatKind.GAMEPAD) return def;
         return s;
       });
@@ -207,6 +222,7 @@ function savePrefs() {
         sky: skyTheme.id,
         balloons: model.balloonsEnabled,
         teams: model.teamPlay,
+        coach: flightCoachEnabled,
         muted: sound.isMuted(),
         seats: seatKinds.map((k, i) =>
           k === SeatKind.GAMEPAD ? (i === 0 ? SeatKind.KEYS : SeatKind.OUT) : k
@@ -334,6 +350,10 @@ function cycleSeat(id, dir = 1) {
 function startMatch() {
   if (!canStart()) return;
   sound.unlock();
+  if (flightSchool.active) flightSchool.stop(model);
+  model.trainingMode = false;
+  coachTakeoffs.fill(0);
+  coachRecoveryFlash.fill(0);
   syncSeatActive();
   effects.reset();
   const seed = (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0;
@@ -349,7 +369,90 @@ function startMatch() {
   announce(`Match started on ${ARENA_MAP_LABELS[arenaMap]}`);
 }
 
+function startFlightSchool() {
+  sound.unlock();
+  const saved = flightSchool.active && flightSchool.savedConfig
+    ? flightSchool.savedConfig
+    : {
+        seatKinds: [...seatKinds],
+        seatPadIndex: [...seatPadIndex],
+        arenaMap,
+        balloonsEnabled: model.balloonsEnabled,
+        arenaTwist: model.arenaTwist,
+        teamPlay: model.teamPlay,
+        victoryMode: model.victoryMode,
+      };
+  const p1Kind = seatKinds[0] === SeatKind.GAMEPAD ? SeatKind.GAMEPAD : SeatKind.KEYS;
+  const p1Pad = p1Kind === SeatKind.GAMEPAD ? seatPadIndex[0] : -1;
+  seatKinds = [p1Kind, SeatKind.OUT, SeatKind.OUT, SeatKind.OUT];
+  seatPadIndex = [p1Pad, -1, -1, -1];
+  arenaMap = ArenaMap.CARRIER;
+  model.teamPlay = false;
+  model.arenaTwist = ArenaTwist.STANDARD;
+  model.balloonsEnabled = false;
+  model.victoryMode = VictoryMode.LIVES_ELIMINATION;
+  coachTakeoffs.fill(0);
+  coachRecoveryFlash.fill(0);
+  syncSeatActive();
+  effects.reset();
+  const seed = (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0;
+  botPilot.reset(seed);
+  simTick = 0;
+  simAcc = 0;
+  paused = false;
+  demoFrozen = false;
+  model.trainingMode = true;
+  model.startMatch(arenaMap, seed);
+  flightSchool.start(model, saved);
+  prevPlanes = model.snapshotPlanes();
+  screen = 'PLAYING';
+  sound.play('CUE', 0);
+  syncToolbar();
+  announce('Flight School started. Step 1: Takeoff.');
+}
+
+function exitFlightSchool(launchEasyMatch = false) {
+  const saved = flightSchool.savedConfig;
+  flightSchool.stop(model);
+  model.trainingMode = false;
+  if (saved) {
+    seatKinds = [...saved.seatKinds];
+    seatPadIndex = [...saved.seatPadIndex];
+    arenaMap = saved.arenaMap;
+    model.balloonsEnabled = saved.balloonsEnabled;
+    model.arenaTwist = saved.arenaTwist;
+    model.teamPlay = saved.teamPlay;
+    model.victoryMode = saved.victoryMode;
+  }
+  if (launchEasyMatch) {
+    const p1Kind = seatKinds[0] === SeatKind.GAMEPAD ? SeatKind.GAMEPAD : SeatKind.KEYS;
+    const p1Pad = p1Kind === SeatKind.GAMEPAD ? seatPadIndex[0] : -1;
+    seatKinds = [p1Kind, SeatKind.BOT_EASY, SeatKind.OUT, SeatKind.OUT];
+    seatPadIndex = [p1Pad, -1, -1, -1];
+    arenaMap = ArenaMap.AIRFIELD;
+    model.teamPlay = false;
+    startMatch();
+    return;
+  }
+  refreshConnectedPads();
+  returnToLobby();
+}
+
 function returnToLobby() {
+  if (flightSchool.active) {
+    const saved = flightSchool.savedConfig;
+    flightSchool.stop(model);
+    if (saved) {
+      seatKinds = [...saved.seatKinds];
+      seatPadIndex = [...saved.seatPadIndex];
+      arenaMap = saved.arenaMap;
+      model.balloonsEnabled = saved.balloonsEnabled;
+      model.arenaTwist = saved.arenaTwist;
+      model.teamPlay = saved.teamPlay;
+      model.victoryMode = saved.victoryMode;
+    }
+  }
+  model.trainingMode = false;
   sound.silenceEngines();
   effects.reset();
   paused = false;
@@ -357,6 +460,7 @@ function returnToLobby() {
   model.resetMatch(arenaMap);
   prevPlanes = null;
   screen = 'LOBBY';
+  refreshConnectedPads();
   syncToolbar();
   announce('Returned to pilot assignment lobby');
 }
@@ -392,11 +496,16 @@ function activateLobbyFocus(focusIndex, dir = 1) {
     skyTheme = nextSkyTheme(skyTheme);
     savePrefs();
   } else if (focusIndex === 10) {
+    flightCoachEnabled = !flightCoachEnabled;
+    savePrefs();
+  } else if (focusIndex === 11) {
     sound.setMuted(!sound.isMuted());
     savePrefs();
     syncToolbar();
-  } else if (focusIndex === 11) {
+  } else if (focusIndex === 12) {
     startMatch();
+  } else if (focusIndex === 13) {
+    startFlightSchool();
   }
 }
 
@@ -477,7 +586,7 @@ function pollGamepads() {
       const ny = ay > 0.55 ? 1 : ay < -0.55 ? -1 : 0;
 
       if (ny !== 0 && (ny !== lastPadNavY || now - lastPadNavMs >= 190)) {
-        lobbyFocus = (lobbyFocus + ny + 12) % 12;
+        lobbyFocus = (lobbyFocus + ny + 14) % 14;
         lastPadNavY = ny;
         lastPadNavMs = now;
       } else if (ny === 0) {
@@ -490,6 +599,9 @@ function pollGamepads() {
       } else if (nx === 0) {
         lastPadNavX = 0;
       }
+    } else if (screen === 'PLAYING' && flightSchool.active && flightSchool.completed) {
+      if (aEdge) exitFlightSchool(true);
+      else if (bEdge) exitFlightSchool(false);
     } else if (screen === 'PLAYING' && model.phase === MatchPhase.FINISHED && aEdge) {
       returnToLobby();
     }
@@ -556,11 +668,20 @@ function stepSimulation() {
     sound.play(allMutual ? 'MID_AIR_CRUNCH' : 'CRASH', pan);
   }
 
+  for (let i = 0; i < 4; i++) {
+    if (coachRecoveryFlash[i] > 0) {
+      coachRecoveryFlash[i] = Math.max(0, coachRecoveryFlash[i] - FIXED_STEP);
+    }
+  }
+
   for (const p of model.planes) {
     const prev = before[p.playerID];
     const pan = panForArenaX(p.x);
     if (prev.orig.mode === Mode.PRELAUNCH && p.orig.mode === Mode.RUNWAY) {
       sound.play('LAUNCH', pan);
+    }
+    if (prev.phase === PlanePhase.RUNWAY && p.phase === PlanePhase.FLYING) {
+      coachTakeoffs[p.playerID]++;
     }
     if (prev.phase !== PlanePhase.RECOVERY && p.phase === PlanePhase.RECOVERY) {
       model.stats.get(p.playerID).stalls++;
@@ -568,6 +689,7 @@ function stepSimulation() {
       sound.play('RECOVERY', pan);
     }
     if (prev.phase === PlanePhase.RECOVERY && p.phase === PlanePhase.FLYING) {
+      coachRecoveryFlash[p.playerID] = 1.15;
       sound.play('ENGINE_RESTART', pan);
     }
     if (prev.phase !== PlanePhase.DEAD && p.phase === PlanePhase.DEAD) {
@@ -621,6 +743,19 @@ function stepSimulation() {
     sound.play('ENGINE_RESTART', panForArenaX(p.x));
   }
 
+  if (flightSchool.active && !flightSchool.completed) {
+    const stepOut = flightSchool.step(before[0], model.planes[0], res, model, FIXED_STEP);
+    if (stepOut.allCompleted) {
+      sound.silenceEngines();
+      sound.play('CUE', 0);
+      syncToolbar();
+      announce('Flight school complete! Ready to play against Easy bot.');
+    } else if (stepOut.stepCompleted) {
+      sound.play('CUE', 0);
+      announce(`Step ${flightSchool.stepIndex + 1} started.`);
+    }
+  }
+
   if (res.finished) {
     if (model.winnerTeamID !== null) {
       for (let i = 0; i < 4; i++) {
@@ -658,7 +793,7 @@ function stepFrame(dt) {
   pulsePhase += dt;
   effects.step(dt, skyTheme, windNorm, reducedMotion);
 
-  if (screen === 'PLAYING' && model.phase === MatchPhase.RUNNING && !demoFrozen) {
+  if (screen === 'PLAYING' && model.phase === MatchPhase.RUNNING && !demoFrozen && !flightSchool.completed) {
     simAcc += dt;
     let steps = 0;
     while (simAcc >= FIXED_STEP && steps < 6) {
@@ -671,7 +806,10 @@ function stepFrame(dt) {
     simAcc = 0;
   }
 
-  sound.updateEngines(model, screen === 'PLAYING' && model.phase === MatchPhase.RUNNING && !paused);
+  sound.updateEngines(
+    model,
+    screen === 'PLAYING' && model.phase === MatchPhase.RUNNING && !paused && !flightSchool.completed
+  );
 }
 
 function drawFrame() {
@@ -832,10 +970,20 @@ function drawFrame() {
   ctx.fillRect(0, arenaH, w, footerH);
   drawFooterCounters(w, arenaH, footerH);
 
-  if (screen === 'PLAYING') drawStatusPill(w);
+  if (screen === 'PLAYING') {
+    if ((flightSchool.active && !flightSchool.completed) || flightCoachEnabled) {
+      drawFlightCoachHints(w, arenaH, xScale, runwayCenterY, altScale, alpha);
+    }
+    if (flightSchool.active && !flightSchool.completed) {
+      drawFlightSchoolHud(w, arenaH);
+    }
+    drawStatusPill(w);
+  }
 
   if (screen === 'LOBBY') {
     drawLobbyOverlay(w, h);
+  } else if (flightSchool.active && flightSchool.completed) {
+    drawFlightSchoolGraduationOverlay(w, h);
   } else if (paused) {
     drawPauseOverlay(w, h);
   } else if (model.phase === MatchPhase.FINISHED) {
@@ -891,11 +1039,254 @@ function drawTitleScreen(w, h) {
   ctx.font = 'bold 18px ui-monospace, SFMono-Regular, Menlo, monospace';
   ctx.fillText('WEB EDITION · 1–4 PLAYERS · KEYBOARD & GAMEPADS', w * 0.5, h * 0.64);
 
-  if (Math.sin(pulsePhase * 4.5) > -0.3) {
-    ctx.fillStyle = '#ffff00';
-    ctx.font = 'bold 30px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.fillText('CLICK, PRESS SPACE, OR CONTROLLER A', w * 0.5, h * 0.77);
+  titleHitRects.length = 0;
+  const playW = 240;
+  const tutW = 310;
+  const btnH = 54;
+  const gap = 24;
+  const startX = w * 0.5 - (playW + gap + tutW) * 0.5;
+  const btnY = h * 0.77 - btnH * 0.5;
+
+  titleHitRects.push({ id: 'PLAY', x: startX, y: btnY, w: playW, h: btnH });
+  titleHitRects.push({ id: 'TUTORIAL', x: startX + playW + gap, y: btnY, w: tutW, h: btnH });
+
+  const playHover = hoverTitleBtn === 0;
+  roundRect(ctx, startX, btnY, playW, btnH, 10);
+  ctx.fillStyle = playHover ? '#75ff4c' : '#4ec236';
+  ctx.fill();
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = playHover ? 3 : 2;
+  ctx.stroke();
+  ctx.fillStyle = '#000000';
+  ctx.font = 'bold 24px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.fillText('▶ PLAY (SPACE)', startX + playW * 0.5, btnY + btnH * 0.5 + 1);
+
+  const tutX = startX + playW + gap;
+  const tutHover = hoverTitleBtn === 1;
+  roundRect(ctx, tutX, btnY, tutW, btnH, 10);
+  ctx.fillStyle = tutHover ? 'rgba(18, 52, 82, 0.96)' : 'rgba(8, 22, 42, 0.88)';
+  ctx.fill();
+  ctx.strokeStyle = tutHover ? '#ffff00' : '#7ad7ff';
+  ctx.lineWidth = tutHover ? 3 : 2;
+  ctx.stroke();
+  ctx.fillStyle = tutHover ? '#ffff00' : '#9ee8ff';
+  ctx.font = 'bold 21px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.fillText('FLIGHT SCHOOL (F)', tutX + tutW * 0.5, btnY + btnH * 0.5 - 7);
+  ctx.fillStyle = 'rgba(255,255,255,0.82)';
+  ctx.font = 'bold 12px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.fillText('30s INTERACTIVE TUTORIAL', tutX + tutW * 0.5, btnY + btnH * 0.5 + 14);
+}
+
+function drawFlightCoachHints(w, arenaH, xScale, runwayCenterY, altScale, alpha) {
+  const pulse = 0.72 + 0.28 * Math.sin(pulsePhase * 9.0);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  for (let i = 0; i < 4; i++) {
+    const kind = seatKinds[i];
+    if (kind !== SeatKind.KEYS && kind !== SeatKind.GAMEPAD) continue;
+    const p = model.planes[i];
+    if (!p || !p.isAlive) continue;
+
+    const hint = computeFlightCoachHint(p, kind, KEY_LAYOUTS[i], {
+      showTakeoff: flightSchool.active || coachTakeoffs[i] < COACH_TAKEOFF_QUIET_COUNT,
+      recoveryFlash: coachRecoveryFlash[i],
+    });
+    if (!hint) continue;
+
+    let rx = p.x;
+    let ry = p.y;
+    if (prevPlanes && prevPlanes[i]?.isAlive) {
+      const prev = prevPlanes[i];
+      if (
+        prev.phase === p.phase ||
+        (prev.phase !== PlanePhase.RUNWAY && p.phase !== PlanePhase.RUNWAY)
+      ) {
+        let dx = p.x - prev.x;
+        if (dx > 960) dx -= 1920;
+        if (dx < -960) dx += 1920;
+        rx = prev.x + dx * alpha;
+        if (rx < 0) rx += 1920;
+        if (rx > 1920) rx -= 1920;
+        ry = prev.y + (p.y - prev.y) * alpha;
+      }
+    }
+
+    const sx = rx * xScale;
+    const sy = runwayCenterY - (ry - 90) * altScale;
+    ctx.font = 'bold 13px ui-monospace, SFMono-Regular, Menlo, monospace';
+    const textW = ctx.measureText(hint.text).width;
+    const badgeW = hint.arrow ? 22 : 0;
+    const pillW = Math.max(150, textW + 24 + badgeW);
+    const pillH = 26;
+    const cx = Math.max(pillW * 0.5 + 10, Math.min(w - pillW * 0.5 - 10, sx));
+    const cy = Math.max(52, Math.min(arenaH - 36, sy - 44));
+
+    ctx.save();
+    if (hint.urgent) ctx.globalAlpha = pulse;
+    roundRect(ctx, cx - pillW * 0.5, cy - pillH * 0.5, pillW, pillH, 13);
+    ctx.fillStyle = 'rgba(5, 8, 18, 0.88)';
+    ctx.fill();
+    ctx.strokeStyle = hint.color;
+    ctx.lineWidth = hint.urgent ? 2.2 : 1.6;
+    ctx.stroke();
+
+    ctx.fillStyle = hint.color;
+    if (hint.arrow) {
+      const sym = hint.arrow === 'down' ? '▼' : '▲';
+      ctx.fillText(hint.text, cx - 8, cy + 0.5);
+      ctx.font = 'bold 14px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.fillText(sym, cx + pillW * 0.5 - 16, cy + 0.5);
+    } else {
+      ctx.fillText(hint.text, cx, cy + 0.5);
+    }
+    ctx.restore();
   }
+}
+
+function drawFlightSchoolHud(w, arenaH) {
+  const labels = getCoachLabels(seatKinds[0], KEY_LAYOUTS[0]);
+  const info = flightSchool.getBannerInfo(labels);
+  const px = 16;
+  const py = 12;
+  const pw = 516;
+  const ph = info.subProgress ? 104 : 84;
+
+  roundRect(ctx, px, py, pw, ph, 10);
+  ctx.fillStyle = 'rgba(5, 9, 20, 0.84)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(122, 215, 255, 0.72)';
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+
+  // Top header row: 4 step chips
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.font = 'bold 12px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.fillStyle = '#7ad7ff';
+  ctx.fillText('FLIGHT SCHOOL', px + 14, py + 19);
+
+  ctx.textAlign = 'right';
+  ctx.fillStyle = 'rgba(255,255,255,0.68)';
+  ctx.fillText('N: NEXT  ·  ESC: EXIT', px + pw - 14, py + 19);
+
+  // Step progress strip
+  const chipStart = px + 14;
+  const chipGap = 8;
+  const chipW = (pw - 28 - chipGap * 3) / 4;
+  const chipY = py + 31;
+  ctx.textAlign = 'center';
+  for (let i = 0; i < info.steps.length; i++) {
+    const done = i < info.stepIndex;
+    const active = i === info.stepIndex;
+    const cx = chipStart + i * (chipW + chipGap);
+    roundRect(ctx, cx, chipY, chipW, 22, 5);
+    ctx.fillStyle = done
+      ? 'rgba(78, 194, 54, 0.36)'
+      : active
+        ? 'rgba(255, 255, 0, 0.22)'
+        : 'rgba(255, 255, 255, 0.08)';
+    ctx.fill();
+    ctx.strokeStyle = done ? '#75ff4c' : active ? '#ffff00' : 'rgba(255,255,255,0.22)';
+    ctx.lineWidth = active ? 1.6 : 1;
+    ctx.stroke();
+    ctx.fillStyle = done ? '#75ff4c' : active ? '#ffff00' : 'rgba(255,255,255,0.6)';
+    ctx.font = 'bold 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+    const prefix = done ? '✓ ' : `${i + 1} `;
+    ctx.fillText(`${prefix}${info.steps[i].shortTitle}`, cx + chipW * 0.5, chipY + 11.5);
+  }
+
+  // Instruction line
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 13px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.fillText(info.instruction, px + 14, py + 70);
+
+  if (info.subProgress) {
+    ctx.fillStyle = '#ffdf75';
+    ctx.font = 'bold 12px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillText(info.subProgress, px + 14, py + 90);
+  }
+
+  // Transient success/tip toast
+  if (info.toastText) {
+    ctx.font = 'bold 20px ui-monospace, SFMono-Regular, Menlo, monospace';
+    const tw = ctx.measureText(info.toastText).width + 36;
+    const tx = w * 0.5 - tw * 0.5;
+    const ty = Math.min(130, arenaH * 0.2);
+    roundRect(ctx, tx, ty, tw, 40, 10);
+    ctx.fillStyle = 'rgba(5, 9, 20, 0.9)';
+    ctx.fill();
+    ctx.strokeStyle = info.toastColor;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = info.toastColor;
+    ctx.fillText(info.toastText, w * 0.5, ty + 20.5);
+  }
+}
+
+function drawFlightSchoolGraduationOverlay(w, h) {
+  gradHitRects.length = 0;
+  const pw = 660;
+  const ph = 330;
+  const rx = (w - pw) * 0.5;
+  const ry = (h - ph) * 0.5 - 12;
+
+  roundRect(ctx, rx, ry, pw, ph, 14);
+  ctx.fillStyle = 'rgba(5, 9, 20, 0.92)';
+  ctx.fill();
+  ctx.strokeStyle = '#75ff4c';
+  ctx.lineWidth = 2.8;
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#75ff4c';
+  ctx.font = 'bold 36px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.fillText('FLIGHT SCHOOL COMPLETE!', w * 0.5, ry + 56);
+
+  ctx.fillStyle = '#ffff00';
+  ctx.font = 'bold 17px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.fillText('YOU ARE READY FOR COMBAT', w * 0.5, ry + 96);
+
+  ctx.fillStyle = 'rgba(255,255,255,0.92)';
+  ctx.font = 'bold 16px ui-monospace, SFMono-Regular, Menlo, monospace';
+  const labels = getCoachLabels(seatKinds[0], KEY_LAYOUTS[0]);
+  ctx.fillText('• Shallow 30° climbs keep your speed up', w * 0.5, ry + 144);
+  ctx.fillText('• If you stall, rotate nose straight ↓ DOWN', w * 0.5, ry + 176);
+  ctx.fillText(`• Tap [${labels.action}] to fire (2 bullets max at a time)`, w * 0.5, ry + 208);
+
+  const b1W = 340;
+  const b2W = 200;
+  const bH = 48;
+  const gap = 20;
+  const bx = w * 0.5 - (b1W + gap + b2W) * 0.5;
+  const by = ry + ph - 74;
+
+  gradHitRects.push({ id: 'PLAY_EASY', x: bx, y: by, w: b1W, h: bH });
+  gradHitRects.push({ id: 'LOBBY', x: bx + b1W + gap, y: by, w: b2W, h: bH });
+
+  roundRect(ctx, bx, by, b1W, bH, 9);
+  ctx.fillStyle = hoverGradBtn === 0 ? '#75ff4c' : '#4ec236';
+  ctx.fill();
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.fillStyle = '#000000';
+  ctx.font = 'bold 19px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.fillText('PLAY vs EASY BOT (SPACE)', bx + b1W * 0.5, by + bH * 0.5 + 1);
+
+  const bx2 = bx + b1W + gap;
+  roundRect(ctx, bx2, by, b2W, bH, 9);
+  ctx.fillStyle = hoverGradBtn === 1 ? 'rgba(255,255,255,0.2)' : 'rgba(255,255,255,0.1)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 19px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.fillText('LOBBY (ESC)', bx2 + b2W * 0.5, by + bH * 0.5 + 1);
 }
 
 function drawStatusPill(w) {
@@ -983,9 +1374,9 @@ function drawFooterCounters(w, arenaH, footerH) {
 function drawLobbyOverlay(w, h) {
   lobbyHitRects.length = 0;
   const pw = 740;
-  const ph = 560;
+  const ph = 576;
   const left = (w - pw) * 0.5;
-  const top = (h - ph) * 0.5 - 10;
+  const top = (h - ph) * 0.5 - 14;
 
   roundRect(ctx, left, top, pw, ph, 14);
   ctx.fillStyle = 'rgba(5, 7, 14, 0.88)';
@@ -998,7 +1389,7 @@ function drawLobbyOverlay(w, h) {
   ctx.textAlign = 'left';
   ctx.fillStyle = '#ffff00';
   ctx.font = 'bold 28px ui-monospace, SFMono-Regular, Menlo, monospace';
-  ctx.fillText('PILOT ASSIGNMENT', left + 30, top + 40);
+  ctx.fillText('PILOT ASSIGNMENT', left + 30, top + 36);
 
   ctx.textAlign = 'right';
   const hint = connectedPadIndices.length
@@ -1006,10 +1397,10 @@ function drawLobbyOverlay(w, h) {
     : 'CLICK ROWS OR 1–4 · SPACE TO START';
   ctx.fillStyle = connectedPadIndices.length ? '#73ff73' : 'rgba(255,255,255,0.72)';
   ctx.font = 'bold 14px ui-monospace, SFMono-Regular, Menlo, monospace';
-  ctx.fillText(hint, left + pw - 30, top + 40);
+  ctx.fillText(hint, left + pw - 30, top + 36);
 
-  let rowY = top + 82;
-  const rowH = 36;
+  let rowY = top + 76;
+  const rowH = 33;
   for (let i = 0; i < 4; i++) {
     const ry = rowY - rowH * 0.5;
     lobbyHitRects.push({ focus: i, x: left + 18, y: ry, w: pw - 36, h: rowH - 2 });
@@ -1070,6 +1461,7 @@ function drawLobbyOverlay(w, h) {
     ['RULES (N)', ARENA_TWIST_LABELS[model.arenaTwist]],
     ['TEAMS (T)', model.teamPlay ? '2V2 (BLU+GRN vs ORG+PRP)' : 'FREE FOR ALL'],
     ['SKY (V)', skyTheme.label],
+    ['HINTS (H)', flightCoachEnabled ? 'FLIGHT COACH: ON' : 'FLIGHT COACH: OFF'],
     ['AUDIO', sound.isMuted() ? 'MUTED' : 'ON'],
   ];
 
@@ -1093,32 +1485,47 @@ function drawLobbyOverlay(w, h) {
   }
 
   const ready = canStart();
-  const btnX = left + 28;
-  const btnY = top + ph - 62;
-  const btnW = pw - 56;
+  const btnGap = 16;
+  const btnY = top + ph - 66;
   const btnH = 44;
-  lobbyHitRects.push({ focus: 11, x: btnX, y: btnY, w: btnW, h: btnH });
+  const tutW = 248;
+  const btnW = pw - 56 - btnGap - tutW;
+  const btnX = left + 28;
+  const tutX = btnX + btnW + btnGap;
+  lobbyHitRects.push({ focus: 12, x: btnX, y: btnY, w: btnW, h: btnH });
+  lobbyHitRects.push({ focus: 13, x: tutX, y: btnY, w: tutW, h: btnH });
 
   roundRect(ctx, btnX, btnY, btnW, btnH, 8);
   ctx.fillStyle = ready
-    ? lobbyFocus === 11 || hoverRow === 11
+    ? lobbyFocus === 12 || hoverRow === 12
       ? '#75ff4c'
       : '#4ec236'
     : 'rgba(255,255,255,0.15)';
   ctx.fill();
-  if (lobbyFocus === 11) {
+  if (lobbyFocus === 12) {
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 2.5;
     ctx.stroke();
   }
   ctx.textAlign = 'center';
-  ctx.font = 'bold 22px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.font = 'bold 21px ui-monospace, SFMono-Regular, Menlo, monospace';
   ctx.fillStyle = ready ? '#000000' : 'rgba(255,255,255,0.5)';
   ctx.fillText(
     ready ? 'START MATCH (SPACE)' : model.teamPlay ? 'NEED BOTH TEAMS' : 'NEED 2+ PILOTS',
     btnX + btnW * 0.5,
     btnY + btnH * 0.5 + 1
   );
+
+  roundRect(ctx, tutX, btnY, tutW, btnH, 8);
+  const tutActive = lobbyFocus === 13 || hoverRow === 13;
+  ctx.fillStyle = tutActive ? 'rgba(24, 68, 108, 0.96)' : 'rgba(10, 32, 58, 0.9)';
+  ctx.fill();
+  ctx.strokeStyle = tutActive ? '#ffff00' : '#7ad7ff';
+  ctx.lineWidth = tutActive ? 2.5 : 1.8;
+  ctx.stroke();
+  ctx.fillStyle = tutActive ? '#ffff00' : '#9ee8ff';
+  ctx.font = 'bold 18px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.fillText('FLIGHT SCHOOL (F)', tutX + tutW * 0.5, btnY + btnH * 0.5 + 1);
 }
 
 function drawPauseOverlay(w, h) {
@@ -1204,11 +1611,25 @@ function canvasPoint(ev) {
 }
 
 canvas.addEventListener('mousemove', (ev) => {
+  const [x, y] = canvasPoint(ev);
+  if (screen === 'TITLE') {
+    hoverRow = -1;
+    hoverGradBtn = -1;
+    hoverTitleBtn = titleHitRects.findIndex((r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
+    return;
+  }
+  if (screen === 'PLAYING' && flightSchool.active && flightSchool.completed) {
+    hoverRow = -1;
+    hoverTitleBtn = -1;
+    hoverGradBtn = gradHitRects.findIndex((r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
+    return;
+  }
+  hoverTitleBtn = -1;
+  hoverGradBtn = -1;
   if (screen !== 'LOBBY') {
     hoverRow = -1;
     return;
   }
-  const [x, y] = canvasPoint(ev);
   const hit = lobbyHitRects.find((r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
   hoverRow = hit ? hit.focus : -1;
 });
@@ -1216,7 +1637,13 @@ canvas.addEventListener('mousemove', (ev) => {
 canvas.addEventListener('pointerdown', (ev) => {
   sound.unlock();
   canvas.focus({ preventScroll: true });
+  const [x, y] = canvasPoint(ev);
   if (screen === 'TITLE') {
+    const hit = titleHitRects.find((r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
+    if (hit?.id === 'TUTORIAL') {
+      startFlightSchool();
+      return;
+    }
     screen = 'LOBBY';
     sound.play('CUE', 0);
     syncToolbar();
@@ -1224,12 +1651,17 @@ canvas.addEventListener('pointerdown', (ev) => {
     return;
   }
   if (screen === 'LOBBY') {
-    const [x, y] = canvasPoint(ev);
     const hit = lobbyHitRects.find((r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
     if (hit) {
       lobbyFocus = hit.focus;
       activateLobbyFocus(hit.focus, ev.button === 2 ? -1 : 1);
     }
+    return;
+  }
+  if (flightSchool.active && flightSchool.completed) {
+    const hit = gradHitRects.find((r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
+    if (hit?.id === 'PLAY_EASY') exitFlightSchool(true);
+    else if (hit?.id === 'LOBBY') exitFlightSchool(false);
     return;
   }
   if (model.phase === MatchPhase.FINISHED) {
@@ -1261,6 +1693,8 @@ window.addEventListener('keydown', (ev) => {
       sound.play('CUE', 0);
       syncToolbar();
       announce('Pilot assignment lobby');
+    } else if (ev.code === 'KeyF') {
+      startFlightSchool();
     }
     return;
   }
@@ -1268,10 +1702,10 @@ window.addEventListener('keydown', (ev) => {
   if (screen === 'LOBBY') {
     switch (ev.code) {
       case 'ArrowUp':
-        lobbyFocus = (lobbyFocus + 11) % 12;
+        lobbyFocus = (lobbyFocus + 13) % 14;
         break;
       case 'ArrowDown':
-        lobbyFocus = (lobbyFocus + 1) % 12;
+        lobbyFocus = (lobbyFocus + 1) % 14;
         break;
       case 'ArrowLeft':
         activateLobbyFocus(lobbyFocus, -1);
@@ -1281,7 +1715,7 @@ window.addEventListener('keydown', (ev) => {
         break;
       case 'Enter':
       case 'Space':
-        if (lobbyFocus === 11 || ev.code === 'Space') startMatch();
+        if (lobbyFocus === 12 || ev.code === 'Space') startMatch();
         else activateLobbyFocus(lobbyFocus, 1);
         break;
       case 'Digit1': cycleSeat(0, 1); break;
@@ -1294,6 +1728,8 @@ window.addEventListener('keydown', (ev) => {
       case 'KeyN': activateLobbyFocus(7); break;
       case 'KeyT': activateLobbyFocus(8); break;
       case 'KeyV': activateLobbyFocus(9); break;
+      case 'KeyH': activateLobbyFocus(10); break;
+      case 'KeyF': startFlightSchool(); break;
       case 'Escape':
         screen = 'TITLE';
         syncToolbar();
@@ -1305,10 +1741,23 @@ window.addEventListener('keydown', (ev) => {
   }
 
   // Playing
+  if (flightSchool.active && flightSchool.completed) {
+    if (ev.code === 'Space' || ev.code === 'Enter') exitFlightSchool(true);
+    else if (ev.code === 'Escape') exitFlightSchool(false);
+    return;
+  }
+  if (flightSchool.active && ev.code === 'KeyN' && !paused) {
+    if (flightSchool.skipStep(model)) {
+      sound.play('CUE', 0);
+      if (flightSchool.completed) sound.silenceEngines();
+    }
+    return;
+  }
   if (ev.code === 'KeyP') {
     togglePause();
   } else if (ev.code === 'Escape') {
-    if (paused || model.phase === MatchPhase.FINISHED) returnToLobby();
+    if (flightSchool.active) exitFlightSchool(false);
+    else if (paused || model.phase === MatchPhase.FINISHED) returnToLobby();
     else togglePause();
   } else if (model.phase === MatchPhase.FINISHED && (ev.code === 'Enter' || ev.code === 'Space')) {
     returnToLobby();
@@ -1481,6 +1930,11 @@ function applyQueryPresets() {
       if (model.phase !== MatchPhase.RUNNING) break;
     }
     if (params.get('freeze') === '1') demoFrozen = true;
+    return;
+  }
+
+  if (params.get('tutorial') === '1') {
+    startFlightSchool();
     return;
   }
 
